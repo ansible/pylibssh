@@ -15,6 +15,31 @@ if _t.TYPE_CHECKING:
     from pylibsshext.session import Session
 
 
+def make_sshd_command(
+    *extra_opts: str,
+    hostkey_path: pathlib.Path,
+    pid_file: pathlib.Path,
+    port: int,
+) -> tuple[str, ...]:
+    """Build the command line of a test sshd."""
+    return (  # noqa: WPS227
+        '/usr/sbin/sshd',
+        '-D',
+        '-f/dev/null',
+        '-E/dev/stderr',
+        f'-oHostKey={hostkey_path!s}',
+        f'-oPidFile={pid_file!s}',
+        # NOTE: 'UsePAM no' is not supported on Fedora.
+        # Ref: https://bugzilla.redhat.com/show_bug.cgi?id=770756#c1
+        '-oUsePAM=yes',
+        '-oStrictModes=no',
+        '-oPermitRootLogin=yes',
+        f'-oPort={port}',
+        '-oListenAddress=127.0.0.1',
+        *extra_opts,
+    )
+
+
 IS_MACOS = sys.platform == 'darwin'
 _MACOS_RECONNECT_ATTEMPT_DELAY = 0.06
 _LINUX_RECONNECT_ATTEMPT_DELAY = 0.002
