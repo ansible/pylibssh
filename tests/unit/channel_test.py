@@ -138,7 +138,7 @@ def test_exec_command_whole_output(
     """
     u_cmd = ssh_channel.exec_command(
         f'head -c {output_len} /dev/zero; '
-        f"head -c {output_len} /dev/zero | tr '\\0' e 1>&2",
+        rf"head -c {output_len} /dev/zero | tr '\0' e 1>&2",
     )
     assert u_cmd.returncode == 0
     assert u_cmd.stdout == b'\0' * output_len
