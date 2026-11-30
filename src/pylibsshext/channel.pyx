@@ -39,9 +39,9 @@ cdef int _process_outputs(libssh.ssh_session session,
     data_b = <bytes>(<char *>data)[:len]
     result = <object>userdata
     if is_stderr:
-        result.stderr += data_b
+        result.stderr.append(data_b)
     else:
-        result.stdout += data_b
+        result.stdout.append(data_b)
     return len
 
 cdef class ChannelCallback:
@@ -204,7 +204,7 @@ cdef class Channel:
 
         self._open_session_with_retries(channel)
 
-        result = CompletedProcess(args=command, returncode=-1, stdout=b'', stderr=b'')
+        result = CompletedProcess(args=command, returncode=-1, stdout=[], stderr=[])
 
         cb = ChannelCallback()
         cb.set_user_data(result)
@@ -222,6 +222,8 @@ cdef class Channel:
         while not libssh.ssh_channel_is_eof(channel):
             libssh.ssh_channel_poll(channel, 0)
 
+        result.stdout = b''.join(result.stdout)
+        result.stderr = b''.join(result.stderr)
         libssh.ssh_channel_send_eof(channel)
         result.returncode = libssh.ssh_channel_get_exit_status(channel)
         if channel is not NULL:

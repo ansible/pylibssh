@@ -23,6 +23,7 @@ POLL_TIMEOUT = 5000
 SMALL_TIMEOUT_USEC = 1000
 LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
+LARGE_OUTPUT_LEN = 4 * 1024 * 1024
 
 
 @pytest.fixture
@@ -118,6 +119,29 @@ def test_exec_command_stderr(ssh_channel: Channel) -> None:
     assert u_cmd.returncode == 0
     assert u_cmd.stderr.decode() == 'Hello World'
     assert u_cmd.stdout.decode() == ''
+
+
+@pytest.mark.parametrize(
+    'output_len',
+    (1, LARGE_OUTPUT_LEN),
+    ids=('single-byte-output', 'multi-mebibyte-output'),
+)
+def test_exec_command_whole_output(
+    output_len: int,
+    ssh_channel: Channel,
+) -> None:
+    """Test that ``exec_command()`` returns the complete output streams.
+
+    The remote command writes NUL bytes to stdout and ``e`` letters to
+    stderr, so a lost, duplicated, or misrouted chunk changes the result.
+    """
+    u_cmd = ssh_channel.exec_command(
+        f'head -c {output_len} /dev/zero; '
+        f"head -c {output_len} /dev/zero | tr '\\0' e 1>&2",
+    )
+    assert u_cmd.returncode == 0
+    assert u_cmd.stdout == b'\0' * output_len
+    assert u_cmd.stderr == b'e' * output_len
 
 
 def test_double_close(ssh_channel: Channel) -> None:
