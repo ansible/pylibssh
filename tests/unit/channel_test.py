@@ -15,6 +15,10 @@ from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
 
 
+if _t.TYPE_CHECKING:
+    from subprocess import CompletedProcess
+
+
 COMMAND_TIMEOUT = 30
 POLL_EXIT_CODE_TIMEOUT = 5
 POLL_TIMEOUT = 5000
@@ -136,7 +140,7 @@ def test_exec_command_whole_output(
     The remote command writes NUL bytes to stdout and ``e`` letters to
     stderr, so a lost, duplicated, or misrouted chunk changes the result.
     """
-    u_cmd = ssh_channel.exec_command(
+    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
         f'head -c {output_len} /dev/zero; '
         rf"head -c {output_len} /dev/zero | tr '\0' e 1>&2",
     )
