@@ -24,6 +24,7 @@ SMALL_TIMEOUT_USEC = 1000
 LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
 LARGE_OUTPUT_LEN = 4 * 1024 * 1024
+IDLE_COMMAND_SEC = 2
 
 
 @pytest.fixture
@@ -142,6 +143,19 @@ def test_exec_command_whole_output(
     assert u_cmd.returncode == 0
     assert u_cmd.stdout == b'\0' * output_len
     assert u_cmd.stderr == b'e' * output_len
+
+
+def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
+    """Test that waiting for a quiet command leaves the CPU idle.
+
+    The client has nothing to process while the remote command sleeps,
+    so its process must spend well under half of that time on the CPU.
+    """
+    cpu_time_before = time.process_time()
+    u_cmd = ssh_channel.exec_command(f'sleep {IDLE_COMMAND_SEC}')
+    cpu_time_spent = time.process_time() - cpu_time_before
+    assert u_cmd.returncode == 0
+    assert cpu_time_spent < IDLE_COMMAND_SEC / 2
 
 
 def test_double_close(ssh_channel: Channel) -> None:

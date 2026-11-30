@@ -28,6 +28,9 @@ from pylibsshext.session cimport get_libssh_session, get_session_retries
 from subprocess import CompletedProcess
 
 
+_EXEC_EOF_POLL_TIMEOUT_MSEC = 100
+
+
 cdef int _process_outputs(libssh.ssh_session session,
                           libssh.ssh_channel channel,
                           void *data,
@@ -220,7 +223,9 @@ cdef class Channel:
 
         # wait before remote writes all data before closing the channel
         while not libssh.ssh_channel_is_eof(channel):
-            libssh.ssh_channel_poll(channel, 0)
+            libssh.ssh_channel_poll_timeout(
+                channel, _EXEC_EOF_POLL_TIMEOUT_MSEC, 0,
+            )
 
         result.stdout = b''.join(result.stdout)
         result.stderr = b''.join(result.stderr)
