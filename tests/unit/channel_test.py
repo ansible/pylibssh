@@ -156,7 +156,9 @@ def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
     so its process must spend well under half of that time on the CPU.
     """
     cpu_time_before = time.process_time()
-    u_cmd = ssh_channel.exec_command(f'sleep {IDLE_COMMAND_SEC}')
+    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
+        f'sleep {IDLE_COMMAND_SEC}',
+    )
     cpu_time_spent = time.process_time() - cpu_time_before
     assert u_cmd.returncode == 0
     assert cpu_time_spent < IDLE_COMMAND_SEC / 2
