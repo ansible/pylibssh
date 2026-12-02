@@ -406,6 +406,7 @@ repos:
     additional_dependencies:
     - Cython
     - lxml  # dep of `--txt-report`, `--cobertura-xml-report` & `--html-report`
+    - packaging < 26.4  # 26.3 is the last version to support Python 3.9
     - proxy.py
     - pytest < 9  # the last series to support Python 3.9
     - setuptools-scm
