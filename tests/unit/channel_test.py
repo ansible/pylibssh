@@ -1,7 +1,9 @@
+# flake8: noqa: WPS201
 """Tests suite for channel."""
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import hashlib
 import os
@@ -16,13 +18,12 @@ import typing as _t
 
 import pytest
 
-from pylibsshext.channel import Channel
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
 
 
 if _t.TYPE_CHECKING:
-    from subprocess import CompletedProcess
+    from pylibsshext.channel import Channel
 
     class _ExecCommandChannel(_t.Protocol):
         """Describe the command API used by exec-command tests."""
@@ -30,11 +31,13 @@ if _t.TYPE_CHECKING:
         def exec_command(
             self: _ExecCommandChannel,
             command: str,
-        ) -> CompletedProcess[bytes]: ...
+        ) -> subprocess.CompletedProcess[bytes]: ...
 
 
-class _CommandStr(str):
+class _CommandStr(str):  # noqa: FURB189, WPS600 - must exercise an actual ``str`` subclass
     """String subclass for checking ``exec_command()`` compatibility."""
+
+    __slots__ = ()
 
 
 COMMAND_TIMEOUT = 30
@@ -47,6 +50,7 @@ LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
 LARGE_OUTPUT_LEN = 4 * 1024 * 1024
 IDLE_COMMAND_SEC = 2
+IDLE_CPU_TIME_TOLERANCE_SEC = 0.05
 POLL_FAILURE_CHILD_ENV = 'PYLIBSSH_POLL_FAILURE_CHILD'
 POLL_FAILURE_TEST_TIMEOUT_SEC = 20
 
@@ -158,7 +162,9 @@ def test_exec_command_accepts_str_subclass(
 ) -> None:
     """Keep string subclasses valid command inputs."""
     command = _CommandStr('echo -n Hello World')
-    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(command)
+    u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
+        command,
+    )
     assert u_cmd.returncode == 0
     assert u_cmd.stdout == b'Hello World'
 
@@ -187,7 +193,7 @@ def test_exec_command_whole_output(
     """
     stdout_seed = b'pylibssh-exec-stdout'
     stderr_seed = b'pylibssh-exec-stderr'
-    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
+    u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
         f'{_shake_command(stdout_seed, output_len)}; '
         f'{_shake_command(stderr_seed, output_len)} 1>&2',
     )
@@ -203,23 +209,22 @@ def test_exec_command_idle_wait(ssh_channel: _ExecCommandChannel) -> None:
     CPU quota, so contention does not make a busy-wait look idle.
     """
     child_cpu_before = _children_cpu_time()
-    cpu_worker = subprocess.Popen(
-        [sys.executable, '-c', 'while True: pass'],
-    )
-    try:
+    with contextlib.ExitStack() as cleanup:
+        cpu_worker = subprocess.Popen(
+            [sys.executable, '-c', 'while True: pass'],
+        )
+        cleanup.callback(cpu_worker.wait)
+        cleanup.callback(cpu_worker.terminate)
         cpu_time_before = time.process_time()
-        u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
+        u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
             f'sleep {IDLE_COMMAND_SEC}',
         )
         cpu_time_spent = time.process_time() - cpu_time_before
-    finally:
-        cpu_worker.terminate()
-        cpu_worker.wait()
 
     child_cpu_spent = _children_cpu_time() - child_cpu_before
     assert u_cmd.returncode == 0
     assert child_cpu_spent > 0
-    assert cpu_time_spent < child_cpu_spent * 0.1 + 0.05
+    assert cpu_time_spent < child_cpu_spent * 0.1 + IDLE_CPU_TIME_TOLERANCE_SEC
 
 
 def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
@@ -259,14 +264,11 @@ def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
     try:
         output, _ = child.communicate(timeout=POLL_FAILURE_TEST_TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         output, _ = child.communicate()
         pytest.fail(
-            f'Poll-failure child exceeded its '
-            f'{POLL_FAILURE_TEST_TIMEOUT_SEC}-second deadline.\n{output or ""}',
+            f'Poll-failure child exceeded its deadline: {output or ""}',
             pytrace=False,
         )
     assert child.returncode == 0, output
