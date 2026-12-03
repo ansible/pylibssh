@@ -22,10 +22,15 @@ from io import BytesIO
 from libc.string cimport memset
 
 from pylibsshext.errors cimport LibsshChannelException
+
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelReadFailure
+
 from pylibsshext.session cimport get_libssh_session, get_session_retries
 
 from subprocess import CompletedProcess
+
+
+_EXEC_EOF_POLL_TIMEOUT_MSEC = 100
 
 
 cdef int _process_outputs(libssh.ssh_session session,
@@ -39,9 +44,9 @@ cdef int _process_outputs(libssh.ssh_session session,
     data_b = <bytes>(<char *>data)[:len]
     result = <object>userdata
     if is_stderr:
-        result.stderr += data_b
+        result.stderr.append(data_b)
     else:
-        result.stdout += data_b
+        result.stdout.append(data_b)
     return len
 
 cdef class ChannelCallback:
@@ -198,13 +203,14 @@ cdef class Channel:
 
     def exec_command(self, command):
         # request_exec requires a fresh channel each run, so do not use the existing channel
+        cdef int rc
         cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
         if channel is NULL:
             raise MemoryError
 
         self._open_session_with_retries(channel)
 
-        result = CompletedProcess(args=command, returncode=-1, stdout=b'', stderr=b'')
+        result = CompletedProcess(args=command, returncode=-1, stdout=[], stderr=[])
 
         cb = ChannelCallback()
         cb.set_user_data(result)
@@ -220,8 +226,31 @@ cdef class Channel:
 
         # wait before remote writes all data before closing the channel
         while not libssh.ssh_channel_is_eof(channel):
-            libssh.ssh_channel_poll(channel, 0)
+            rc = libssh.ssh_channel_poll_timeout(
+                channel, _EXEC_EOF_POLL_TIMEOUT_MSEC, 0,
+            )
+            if rc == libssh.SSH_ERROR:
+                error = self._session._get_session_error_str()
+                libssh.ssh_channel_close(channel)
+                libssh.ssh_channel_free(channel)
+                result.stdout.clear()
+                result.stderr.clear()
+                raise LibsshChannelException(
+                    f"Failed to poll channel: [{rc}]: {error}",
+                )
 
+        try:
+            stdout = b''.join(result.stdout)
+            stderr = b''.join(result.stderr)
+        except MemoryError:
+            libssh.ssh_channel_close(channel)
+            libssh.ssh_channel_free(channel)
+            result.stdout.clear()
+            result.stderr.clear()
+            raise
+
+        result.stdout = stdout
+        result.stderr = stderr
         libssh.ssh_channel_send_eof(channel)
         result.returncode = libssh.ssh_channel_get_exit_status(channel)
         if channel is not NULL:

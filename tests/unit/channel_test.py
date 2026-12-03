@@ -1,18 +1,43 @@
+# flake8: noqa: WPS201
 """Tests suite for channel."""
 
+from __future__ import annotations
+
+import contextlib
 import gc
+import hashlib
+import os
 import pathlib
+import resource
 import shlex
 import signal
+import subprocess
 import sys
 import time
 import typing as _t
 
 import pytest
 
-from pylibsshext.channel import Channel
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
+
+
+if _t.TYPE_CHECKING:
+    from pylibsshext.channel import Channel
+
+    class _ExecCommandChannel(_t.Protocol):
+        """Describe the command API used by exec-command tests."""
+
+        def exec_command(
+            self: _ExecCommandChannel,
+            command: str,
+        ) -> subprocess.CompletedProcess[bytes]: ...
+
+
+class _CommandStr(str):  # noqa: FURB189, WPS600 - must exercise an actual ``str`` subclass
+    """String subclass for checking ``exec_command()`` compatibility."""
+
+    __slots__ = ()
 
 
 COMMAND_TIMEOUT = 30
@@ -23,6 +48,26 @@ POLL_TIMEOUT = 5000
 SMALL_TIMEOUT_USEC = 1000
 LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
+LARGE_OUTPUT_LEN = 4 * 1024 * 1024
+IDLE_COMMAND_SEC = 2
+IDLE_CPU_TIME_TOLERANCE_SEC = 0.05
+POLL_FAILURE_CHILD_ENV = 'PYLIBSSH_POLL_FAILURE_CHILD'
+POLL_FAILURE_TEST_TIMEOUT_SEC = 20
+
+
+def _children_cpu_time() -> float:
+    """Return the accumulated CPU time of reaped child processes."""
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def _shake_command(seed: bytes, output_len: int) -> str:
+    """Build a command that emits deterministic pseudorandom test data."""
+    script = (
+        'import hashlib, sys; '
+        f'sys.stdout.buffer.write(hashlib.shake_256({seed!r}).digest({output_len}))'
+    )
+    return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
 
 
 @pytest.fixture
@@ -112,12 +157,121 @@ def test_exec_command(ssh_channel: Channel) -> None:
     exec_second_command(ssh_channel)
 
 
+def test_exec_command_accepts_str_subclass(
+    ssh_channel: _ExecCommandChannel,
+) -> None:
+    """Keep string subclasses valid command inputs."""
+    command = _CommandStr('echo -n Hello World')
+    u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
+        command,
+    )
+    assert u_cmd.returncode == 0
+    assert u_cmd.stdout == b'Hello World'
+
+
 def test_exec_command_stderr(ssh_channel: Channel) -> None:
     """Test getting the stderr of a remotely executed command."""
     u_cmd = ssh_channel.exec_command('echo -n Hello World 1>&2')
     assert u_cmd.returncode == 0
     assert u_cmd.stderr.decode() == 'Hello World'
     assert u_cmd.stdout.decode() == ''
+
+
+@pytest.mark.parametrize(
+    'output_len',
+    (1, LARGE_OUTPUT_LEN),
+    ids=('single-byte-output', 'multi-mebibyte-output'),
+)
+def test_exec_command_whole_output(
+    output_len: int,
+    ssh_channel: _ExecCommandChannel,
+) -> None:
+    """Test that ``exec_command()`` returns the complete output streams.
+
+    The remote command writes distinct deterministic data to both streams,
+    so a lost, duplicated, reordered, or misrouted chunk changes the result.
+    """
+    stdout_seed = b'pylibssh-exec-stdout'
+    stderr_seed = b'pylibssh-exec-stderr'
+    u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
+        f'{_shake_command(stdout_seed, output_len)}; '
+        f'{_shake_command(stderr_seed, output_len)} 1>&2',
+    )
+    assert u_cmd.returncode == 0
+    assert u_cmd.stdout == hashlib.shake_256(stdout_seed).digest(output_len)
+    assert u_cmd.stderr == hashlib.shake_256(stderr_seed).digest(output_len)
+
+
+def test_exec_command_idle_wait(ssh_channel: _ExecCommandChannel) -> None:
+    """Compare idle-wait CPU use with a concurrent CPU-bound process.
+
+    The CPU-bound child provides a baseline under the same scheduler and
+    CPU quota, so contention does not make a busy-wait look idle.
+    """
+    child_cpu_before = _children_cpu_time()
+    with contextlib.ExitStack() as cleanup:
+        cpu_worker = subprocess.Popen(
+            [sys.executable, '-c', 'while True: pass'],
+        )
+        cleanup.callback(cpu_worker.wait)
+        cleanup.callback(cpu_worker.terminate)
+        cpu_time_before = time.process_time()
+        u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
+            f'sleep {IDLE_COMMAND_SEC}',
+        )
+        cpu_time_spent = time.process_time() - cpu_time_before
+
+    child_cpu_spent = _children_cpu_time() - child_cpu_before
+    assert u_cmd.returncode == 0
+    assert child_cpu_spent > 0
+    assert cpu_time_spent < child_cpu_spent * 0.1 + IDLE_CPU_TIME_TOLERANCE_SEC
+
+
+def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
+    """Raise on disconnect and bound the regression case with a child deadline."""
+    if os.environ.get(POLL_FAILURE_CHILD_ENV) == '1':
+        ssh_channel = _t.cast(
+            '_ExecCommandChannel',
+            request.getfixturevalue('ssh_channel'),
+        )
+        error_msg = r'^Failed to poll channel: \[-1\]: .+$'
+        assert issubclass(LibsshChannelException, BaseException)
+        with pytest.raises(LibsshChannelException, match=error_msg):
+            ssh_channel.exec_command('kill -KILL "$PPID"')
+        return
+
+    test_path = pathlib.Path(__file__).resolve()
+    child_env = os.environ.copy()
+    child_env.pop('PYTEST_ADDOPTS', None)
+    child_env[POLL_FAILURE_CHILD_ENV] = '1'
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            '-m',
+            'pytest',
+            '-o',
+            'addopts=',
+            '-q',
+            f'{test_path}::test_exec_command_poll_failure',
+        ],
+        cwd=test_path.parents[2],
+        env=child_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        output, _ = child.communicate(timeout=POLL_FAILURE_TEST_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        output, _ = child.communicate()
+        pytest.fail(
+            f'Poll-failure child exceeded its deadline: {output or ""}',
+            pytrace=False,
+        )
+    assert child.returncode == 0, output
 
 
 def test_double_close(ssh_channel: Channel) -> None:

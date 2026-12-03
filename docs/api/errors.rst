@@ -3,6 +3,10 @@ Exceptions
 
 .. py:module:: pylibsshext.errors
 
+.. py:exception:: LibsshChannelException
+
+   Raised when a libssh channel operation fails.
+
 .. py:exception:: LibsshChannelEOFError
 
    Raised when the remote side has closed a channel and all buffered data
