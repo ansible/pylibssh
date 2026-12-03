@@ -164,6 +164,13 @@ def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
     assert cpu_time_spent < IDLE_COMMAND_SEC / 2
 
 
+def test_exec_command_poll_failure(ssh_channel: Channel) -> None:
+    """Raise when the remote connection fails before sending EOF."""
+    error_msg = r'^Failed to poll channel: \[-1\]$'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        ssh_channel.exec_command('kill -KILL "$PPID"')
+
+
 def test_double_close(ssh_channel: Channel) -> None:
     """Test that closing the channel multiple times doesn't explode."""
     for _ in range(3):  # noqa: WPS122

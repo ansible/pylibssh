@@ -201,6 +201,7 @@ cdef class Channel:
 
     def exec_command(self, command):
         # request_exec requires a fresh channel each run, so do not use the existing channel
+        cdef int rc
         cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
         if channel is NULL:
             raise MemoryError
@@ -223,9 +224,13 @@ cdef class Channel:
 
         # wait before remote writes all data before closing the channel
         while not libssh.ssh_channel_is_eof(channel):
-            libssh.ssh_channel_poll_timeout(
+            rc = libssh.ssh_channel_poll_timeout(
                 channel, _EXEC_EOF_POLL_TIMEOUT_MSEC, 0,
             )
+            if rc == libssh.SSH_ERROR:
+                libssh.ssh_channel_close(channel)
+                libssh.ssh_channel_free(channel)
+                raise LibsshChannelException(f"Failed to poll channel: [{rc}]")
 
         result.stdout = b''.join(result.stdout)
         result.stderr = b''.join(result.stderr)
