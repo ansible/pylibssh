@@ -1,0 +1,1 @@
+Made ``Session.connect()`` raise an exception instead of hanging when the server disconnects during authentication -- by :user:`kaushikub`.
