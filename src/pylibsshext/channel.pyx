@@ -228,9 +228,12 @@ cdef class Channel:
                 channel, _EXEC_EOF_POLL_TIMEOUT_MSEC, 0,
             )
             if rc == libssh.SSH_ERROR:
+                error = libssh.ssh_get_error(<void*>self._libssh_session).decode()
                 libssh.ssh_channel_close(channel)
                 libssh.ssh_channel_free(channel)
-                raise LibsshChannelException(f"Failed to poll channel: [{rc}]")
+                raise LibsshChannelException(
+                    f"Failed to poll channel: [{rc}]: {error}",
+                )
 
         result.stdout = b''.join(result.stdout)
         result.stderr = b''.join(result.stderr)

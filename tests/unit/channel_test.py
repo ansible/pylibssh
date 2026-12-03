@@ -174,7 +174,7 @@ def test_exec_command_idle_wait(ssh_channel: '_ExecCommandChannel') -> None:
 
 def test_exec_command_poll_failure(ssh_channel: '_ExecCommandChannel') -> None:
     """Raise when the remote connection fails before sending EOF."""
-    error_msg = r'^Failed to poll channel: \[-1\]$'
+    error_msg = r'^Failed to poll channel: \[-1\]: .+$'
     channel_exception = _t.cast(
         'type[BaseException]',
         LibsshChannelException,
