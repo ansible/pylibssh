@@ -1,0 +1,2 @@
+``Channel.exec_command()`` now raises an exception when the SSH channel
+fails while waiting for the remote command to finish.
