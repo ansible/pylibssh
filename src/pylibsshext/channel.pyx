@@ -22,10 +22,13 @@ from io import BytesIO
 from libc.string cimport memset
 
 from pylibsshext.errors cimport LibsshChannelException
+
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelReadFailure
+
 from pylibsshext.session cimport get_libssh_session, get_session_retries
 
 from subprocess import CompletedProcess
+
 
 _EXEC_EOF_POLL_TIMEOUT_MSEC = 100
 

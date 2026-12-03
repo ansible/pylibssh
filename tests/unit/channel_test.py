@@ -226,7 +226,7 @@ def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
     """Raise on disconnect and bound the regression case with a child deadline."""
     if os.environ.get(POLL_FAILURE_CHILD_ENV) == '1':
         ssh_channel = _t.cast(
-            _ExecCommandChannel,
+            '_ExecCommandChannel',
             request.getfixturevalue('ssh_channel'),
         )
         error_msg = r'^Failed to poll channel: \[-1\]: .+$'
