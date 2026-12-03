@@ -18,6 +18,14 @@ from pylibsshext.session import Session
 if _t.TYPE_CHECKING:
     from subprocess import CompletedProcess
 
+    class _ExecCommandChannel(_t.Protocol):
+        """Describe the command API used by exec-command tests."""
+
+        def exec_command(
+            self: '_ExecCommandChannel',
+            command: str,
+        ) -> CompletedProcess[bytes]: ...
+
 
 COMMAND_TIMEOUT = 30
 POLL_EXIT_CODE_TIMEOUT = 5
@@ -155,7 +163,7 @@ def test_exec_command_unencodable_string(
 )
 def test_exec_command_whole_output(
     output_len: int,
-    ssh_channel: Channel,
+    ssh_channel: '_ExecCommandChannel',
 ) -> None:
     """Test that ``exec_command()`` returns the complete output streams.
 
@@ -171,7 +179,7 @@ def test_exec_command_whole_output(
     assert u_cmd.stderr == b'e' * output_len
 
 
-def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
+def test_exec_command_idle_wait(ssh_channel: '_ExecCommandChannel') -> None:
     """Test that waiting for a quiet command leaves the CPU idle.
 
     The client has nothing to process while the remote command sleeps,
@@ -186,10 +194,14 @@ def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
     assert cpu_time_spent < IDLE_COMMAND_SEC / 2
 
 
-def test_exec_command_poll_failure(ssh_channel: Channel) -> None:
+def test_exec_command_poll_failure(ssh_channel: '_ExecCommandChannel') -> None:
     """Raise when the remote connection fails before sending EOF."""
     error_msg = r'^Failed to poll channel: \[-1\]$'
-    with pytest.raises(LibsshChannelException, match=error_msg):
+    channel_exception = _t.cast(
+        'type[BaseException]',
+        LibsshChannelException,
+    )
+    with pytest.raises(channel_exception, match=error_msg):
         ssh_channel.exec_command('kill -KILL "$PPID"')
 
 
