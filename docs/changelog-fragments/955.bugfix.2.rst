@@ -1,4 +1,5 @@
-``Channel.exec_command()`` now raises an exception when the SSH channel
+``Channel.exec_command()`` now raises
+:exc:`~pylibsshext.errors.LibsshChannelException` when the SSH channel
 fails while waiting for the remote command to finish.
 
 -- by :user:`ganeshrn` and :user:`Jakuje`
