@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 import gc
+import hashlib
+import os
+import pathlib
+import resource
 import shlex
 import signal
+import subprocess
 import sys
 import time
 import typing as _t
 
 import pytest
 
-from pylibsshext import errors, session
+from pylibsshext.channel import Channel
+from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
+from pylibsshext.session import Session
 
 
 if _t.TYPE_CHECKING:
-    import pathlib
     from subprocess import CompletedProcess
-
-    from pylibsshext.channel import Channel
 
     class _ExecCommandChannel(_t.Protocol):
         """Describe the command API used by exec-command tests."""
@@ -27,6 +31,10 @@ if _t.TYPE_CHECKING:
             self: _ExecCommandChannel,
             command: str,
         ) -> CompletedProcess[bytes]: ...
+
+
+class _CommandStr(str):
+    """String subclass for checking ``exec_command()`` compatibility."""
 
 
 COMMAND_TIMEOUT = 30
@@ -39,10 +47,27 @@ LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
 LARGE_OUTPUT_LEN = 4 * 1024 * 1024
 IDLE_COMMAND_SEC = 2
+POLL_FAILURE_CHILD_ENV = 'PYLIBSSH_POLL_FAILURE_CHILD'
+POLL_FAILURE_TEST_TIMEOUT_SEC = 20
+
+
+def _children_cpu_time() -> float:
+    """Return the accumulated CPU time of reaped child processes."""
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def _shake_command(seed: bytes, output_len: int) -> str:
+    """Build a command that emits deterministic pseudorandom test data."""
+    script = (
+        'import hashlib, sys; '
+        f'sys.stdout.buffer.write(hashlib.shake_256({seed!r}).digest({output_len}))'
+    )
+    return f'{shlex.quote(sys.executable)} -c {shlex.quote(script)}'
 
 
 @pytest.fixture
-def ssh_channel(ssh_client_session: session.Session) -> _t.Iterator[Channel]:
+def ssh_channel(ssh_client_session: Session) -> _t.Iterator[Channel]:
     """Initialize a channel and tear it down after testing.
 
     :param ssh_client_session: A pre-authenticated SSH session.
@@ -60,7 +85,7 @@ def ssh_channel(ssh_client_session: session.Session) -> _t.Iterator[Channel]:
 
 def test_open_session_small_timeout(
     sshd_replies_paused_file: pathlib.Path,
-    ssh_session_connect_via_relay: _t.Callable[[session.Session], None],
+    ssh_session_connect_via_relay: _t.Callable[[Session], None],
 ) -> None:
     """Test opening a new channel with a small timeout value.
 
@@ -68,23 +93,23 @@ def test_open_session_small_timeout(
     returning ``SSH_AGAIN`` with the ``usec`` timeout and default
     ``open_session_retries`` value of ``0``.
     """
-    ssh_session = session.Session()
+    ssh_session = Session()
     ssh_session_connect_via_relay(ssh_session)
     # NOTE: An idle local sshd may answer within the timeout, so its
     # NOTE: replies are withheld to make the outcome deterministic.
     sshd_replies_paused_file.touch()
     ssh_session.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
     error_msg = '^Failed to open_session'
-    with pytest.raises(errors.LibsshChannelException, match=error_msg):
+    with pytest.raises(LibsshChannelException, match=error_msg):
         ssh_session.new_channel()
     ssh_session.close()
 
 
 def test_open_session_large_timeout(
-    ssh_session_connect: _t.Callable[[session.Session], None],
+    ssh_session_connect: _t.Callable[[Session], None],
 ) -> None:
     """Test opening a new channel with a large timeout value."""
-    ssh_session = session.Session()
+    ssh_session = Session()
     ssh_session_connect(ssh_session)
     ssh_session.set_ssh_options('timeout', LARGE_TIMEOUT_SEC)
     ssh_channel = ssh_session.new_channel()
@@ -93,10 +118,10 @@ def test_open_session_large_timeout(
 
 
 def test_open_session_small_timeout_with_retries(
-    ssh_session_connect_retries: _t.Callable[[session.Session], None],
+    ssh_session_connect_retries: _t.Callable[[Session], None],
 ) -> None:
     """Test with a small timeout value and retries set."""
-    ssh_session = session.Session()
+    ssh_session = Session()
     ssh_session_connect_retries(ssh_session)
     ssh_session.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
     ssh_channel = ssh_session.new_channel()
@@ -128,6 +153,16 @@ def test_exec_command(ssh_channel: Channel) -> None:
     exec_second_command(ssh_channel)
 
 
+def test_exec_command_accepts_str_subclass(
+    ssh_channel: _ExecCommandChannel,
+) -> None:
+    """Keep string subclasses valid command inputs."""
+    command = _CommandStr('echo -n Hello World')
+    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(command)
+    assert u_cmd.returncode == 0
+    assert u_cmd.stdout == b'Hello World'
+
+
 def test_exec_command_stderr(ssh_channel: Channel) -> None:
     """Test getting the stderr of a remotely executed command."""
     u_cmd = ssh_channel.exec_command('echo -n Hello World 1>&2')
@@ -147,39 +182,94 @@ def test_exec_command_whole_output(
 ) -> None:
     """Test that ``exec_command()`` returns the complete output streams.
 
-    The remote command writes NUL bytes to stdout and ``e`` letters to
-    stderr, so a lost, duplicated, or misrouted chunk changes the result.
+    The remote command writes distinct deterministic data to both streams,
+    so a lost, duplicated, reordered, or misrouted chunk changes the result.
     """
+    stdout_seed = b'pylibssh-exec-stdout'
+    stderr_seed = b'pylibssh-exec-stderr'
     u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
-        f'head -c {output_len} /dev/zero; '
-        rf"head -c {output_len} /dev/zero | tr '\0' e 1>&2",
+        f'{_shake_command(stdout_seed, output_len)}; '
+        f'{_shake_command(stderr_seed, output_len)} 1>&2',
     )
     assert u_cmd.returncode == 0
-    assert u_cmd.stdout == b'\0' * output_len
-    assert u_cmd.stderr == b'e' * output_len
+    assert u_cmd.stdout == hashlib.shake_256(stdout_seed).digest(output_len)
+    assert u_cmd.stderr == hashlib.shake_256(stderr_seed).digest(output_len)
 
 
 def test_exec_command_idle_wait(ssh_channel: _ExecCommandChannel) -> None:
-    """Test that waiting for a quiet command leaves the CPU idle.
+    """Compare idle-wait CPU use with a concurrent CPU-bound process.
 
-    The client has nothing to process while the remote command sleeps,
-    so its process must spend well under half of that time on the CPU.
+    The CPU-bound child provides a baseline under the same scheduler and
+    CPU quota, so contention does not make a busy-wait look idle.
     """
-    cpu_time_before = time.process_time()
-    u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
-        f'sleep {IDLE_COMMAND_SEC}',
+    child_cpu_before = _children_cpu_time()
+    cpu_worker = subprocess.Popen(
+        [sys.executable, '-c', 'while True: pass'],
     )
-    cpu_time_spent = time.process_time() - cpu_time_before
+    try:
+        cpu_time_before = time.process_time()
+        u_cmd: CompletedProcess[bytes] = ssh_channel.exec_command(
+            f'sleep {IDLE_COMMAND_SEC}',
+        )
+        cpu_time_spent = time.process_time() - cpu_time_before
+    finally:
+        cpu_worker.terminate()
+        cpu_worker.wait()
+
+    child_cpu_spent = _children_cpu_time() - child_cpu_before
     assert u_cmd.returncode == 0
-    assert cpu_time_spent < IDLE_COMMAND_SEC / 2
+    assert child_cpu_spent > 0
+    assert cpu_time_spent < child_cpu_spent * 0.1 + 0.05
 
 
-def test_exec_command_poll_failure(ssh_channel: _ExecCommandChannel) -> None:
-    """Raise when the remote connection fails before sending EOF."""
-    error_msg = r'^Failed to poll channel: \[-1\]: .+$'
-    assert issubclass(errors.LibsshChannelException, BaseException)
-    with pytest.raises(errors.LibsshChannelException, match=error_msg):
-        ssh_channel.exec_command('kill -KILL "$PPID"')
+def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
+    """Raise on disconnect and bound the regression case with a child deadline."""
+    if os.environ.get(POLL_FAILURE_CHILD_ENV) == '1':
+        ssh_channel = _t.cast(
+            _ExecCommandChannel,
+            request.getfixturevalue('ssh_channel'),
+        )
+        error_msg = r'^Failed to poll channel: \[-1\]: .+$'
+        assert issubclass(LibsshChannelException, BaseException)
+        with pytest.raises(LibsshChannelException, match=error_msg):
+            ssh_channel.exec_command('kill -KILL "$PPID"')
+        return
+
+    test_path = pathlib.Path(__file__).resolve()
+    child_env = os.environ.copy()
+    child_env.pop('PYTEST_ADDOPTS', None)
+    child_env[POLL_FAILURE_CHILD_ENV] = '1'
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            '-m',
+            'pytest',
+            '-o',
+            'addopts=',
+            '-q',
+            f'{test_path}::test_exec_command_poll_failure',
+        ],
+        cwd=test_path.parents[2],
+        env=child_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        output, _ = child.communicate(timeout=POLL_FAILURE_TEST_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        output, _ = child.communicate()
+        pytest.fail(
+            f'Poll-failure child exceeded its '
+            f'{POLL_FAILURE_TEST_TIMEOUT_SEC}-second deadline.\n{output or ""}',
+            pytrace=False,
+        )
+    assert child.returncode == 0, output
 
 
 def test_double_close(ssh_channel: Channel) -> None:
@@ -194,7 +284,7 @@ def test_channel_exit_status(ssh_channel: Channel) -> None:
     assert ssh_channel.get_channel_exit_status() == -1
 
 
-def test_read_bulk_response(ssh_client_session: session.Session) -> None:
+def test_read_bulk_response(ssh_client_session: Session) -> None:
     """Test getting the output of a remotely executed command."""
     ssh_shell = ssh_client_session.invoke_shell()
     ssh_shell.sendall(b'echo -n Hello World')
@@ -239,14 +329,14 @@ def test_read_bulk_response_eof(ssh_channel: Channel) -> None:
     ssh_channel.request_exec('echo -n Bye')
     ssh_channel.poll(timeout=POLL_TIMEOUT)
     assert ssh_channel.read_bulk_response() == b'Bye'
-    with pytest.raises(errors.LibsshChannelEOFError, match=error_msg):
+    with pytest.raises(LibsshChannelEOFError, match=error_msg):
         _read_bulk_until_deadline(ssh_channel, POLL_EXIT_CODE_TIMEOUT)
 
 
 @pytest.fixture
 def ssh_session_via_relay(
-    ssh_session_connect_via_relay: _t.Callable[[session.Session], None],
-) -> _t.Iterator[session.Session]:
+    ssh_session_connect_via_relay: _t.Callable[[Session], None],
+) -> _t.Iterator[Session]:
     """Connect a session through the sshd relay and close it after testing.
 
     :param ssh_session_connect_via_relay: Function connecting a session
@@ -255,7 +345,7 @@ def ssh_session_via_relay(
     :yields: An SSH session connected through the relay.
     :ytype: pylibsshext.session.Session
     """
-    ssh_session = session.Session()
+    ssh_session = Session()
     ssh_session_connect_via_relay(ssh_session)
     yield ssh_session
     ssh_session.close()
@@ -263,7 +353,7 @@ def ssh_session_via_relay(
 
 @pytest.fixture
 def ssh_channel_via_relay(
-    ssh_session_via_relay: session.Session,
+    ssh_session_via_relay: Session,
 ) -> _t.Iterator[Channel]:
     """Open a channel on the relayed session and close it after testing.
 
@@ -297,7 +387,7 @@ def test_read_bulk_response_data_with_eof(
 
     error_msg = '^The channel has been closed by the remote side$'
     assert ssh_channel_via_relay.read_bulk_response() == b'Bye'
-    with pytest.raises(errors.LibsshChannelEOFError, match=error_msg):
+    with pytest.raises(LibsshChannelEOFError, match=error_msg):
         ssh_channel_via_relay.read_bulk_response()
 
 
@@ -416,7 +506,7 @@ def test_write_utf8_str(ssh_channel: Channel) -> None:
 
 
 def test_destructor(
-    ssh_session_connect: _t.Callable[[session.Session], None],
+    ssh_session_connect: _t.Callable[[Session], None],
 ) -> None:
     """
     Garbage collector can destroy session before channel.
@@ -425,7 +515,7 @@ def test_destructor(
     """
 
     def _do_not_crash() -> None:  # noqa: WPS430  # required to create a garbage-collection scope
-        ssh_session = session.Session()
+        ssh_session = Session()
         ssh_session_connect(ssh_session)
         ssh_channel = ssh_session.new_channel()  # noqa: F841  # setting a non-accessed var is needed for testing GC
 

@@ -27,7 +27,6 @@ from pylibsshext.session cimport get_libssh_session, get_session_retries
 
 from subprocess import CompletedProcess
 
-
 _EXEC_EOF_POLL_TIMEOUT_MSEC = 100
 
 
@@ -199,7 +198,7 @@ cdef class Channel:
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
-    def exec_command(self, command: str) -> CompletedProcess[bytes]:
+    def exec_command(self, command):
         # request_exec requires a fresh channel each run, so do not use the existing channel
         cdef int rc
         cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
@@ -231,12 +230,24 @@ cdef class Channel:
                 error = self._session._get_session_error_str()
                 libssh.ssh_channel_close(channel)
                 libssh.ssh_channel_free(channel)
+                result.stdout.clear()
+                result.stderr.clear()
                 raise LibsshChannelException(
                     f"Failed to poll channel: [{rc}]: {error}",
                 )
 
-        result.stdout = b''.join(result.stdout)
-        result.stderr = b''.join(result.stderr)
+        try:
+            stdout = b''.join(result.stdout)
+            stderr = b''.join(result.stderr)
+        except MemoryError:
+            libssh.ssh_channel_close(channel)
+            libssh.ssh_channel_free(channel)
+            result.stdout.clear()
+            result.stderr.clear()
+            raise
+
+        result.stdout = stdout
+        result.stderr = stderr
         libssh.ssh_channel_send_eof(channel)
         result.returncode = libssh.ssh_channel_get_exit_status(channel)
         if channel is not NULL:
