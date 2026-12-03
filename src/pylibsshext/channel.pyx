@@ -199,7 +199,7 @@ cdef class Channel:
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
-    def exec_command(self, command):
+    def exec_command(self, command: str) -> CompletedProcess[bytes]:
         # request_exec requires a fresh channel each run, so do not use the existing channel
         cdef int rc
         cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
@@ -228,7 +228,7 @@ cdef class Channel:
                 channel, _EXEC_EOF_POLL_TIMEOUT_MSEC, 0,
             )
             if rc == libssh.SSH_ERROR:
-                error = libssh.ssh_get_error(<void*>self._libssh_session).decode()
+                error = self._session._get_session_error_str()
                 libssh.ssh_channel_close(channel)
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(
