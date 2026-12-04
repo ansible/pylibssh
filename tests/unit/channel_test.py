@@ -10,7 +10,7 @@ import typing as _t
 
 import pytest
 
-from pylibsshext.channel import Channel
+from pylibsshext.channel import Channel, ChannelCallback
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
 
@@ -140,6 +140,27 @@ def test_exec_command_unencodable_string(
     sshd_replies_paused_file.touch()
     with pytest.raises(UnicodeEncodeError):
         ssh_channel_via_relay.exec_command('\ud800')
+
+
+def test_exec_command_no_leak(
+    ssh_client_session: Session,
+    ssh_channel: Channel,
+) -> None:
+    """Test that CompletedProcess is detached from session callbacks."""
+    res = ssh_channel.exec_command('echo -n LeakTest')
+    assert res.stdout == b'LeakTest'
+    assert ssh_client_session._channel_callbacks
+    for cb in ssh_client_session._channel_callbacks:
+        assert cb._userdata is None
+
+
+def test_channel_callback_null_userdata(ssh_channel: Channel) -> None:
+    """Test that incoming data with null userdata is safely discarded."""
+    cb = ChannelCallback()
+    ssh_channel.set_channel_callbacks(cb)
+    ssh_channel.request_exec('echo -n Dropped')
+    while not ssh_channel.is_eof:
+        ssh_channel.poll(timeout=POLL_TIMEOUT)
 
 
 def test_double_close(ssh_channel: Channel) -> None:

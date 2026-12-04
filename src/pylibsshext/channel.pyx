@@ -34,8 +34,9 @@ cdef int _process_outputs(libssh.ssh_session session,
                           libssh.uint32_t len,
                           int is_stderr,
                           void *userdata) with gil:
-    if len == 0:
-        return 0
+    cdef bint userdata_is_unset = userdata == NULL or userdata == <void *>None
+    if len == 0 or userdata_is_unset:
+        return len
     data_b = <bytes>(<char *>data)[:len]
     result = <object>userdata
     if is_stderr:
@@ -52,7 +53,10 @@ cdef class ChannelCallback:
 
     def set_user_data(self, userdata):
         self._userdata = userdata
-        self.callback.userdata = <void *>self._userdata
+        if userdata is None:
+            self.callback.userdata = NULL
+        else:
+            self.callback.userdata = <void *>self._userdata
 
 cdef class Channel:
     def __cinit__(self, session):
@@ -96,6 +100,21 @@ cdef class Channel:
         rc = libssh.ssh_channel_request_shell(self._libssh_channel)
         if rc != libssh.SSH_OK:
             raise LibsshChannelException("Failed to request_shell: [%d]" % rc)
+
+    cdef _set_channel_callbacks(self, libssh.ssh_channel channel, ChannelCallback cb):
+        # keep the callback around in the session object to avoid use after free
+        self._session.push_callback(cb)
+        rc = callbacks.ssh_set_channel_callbacks(channel, &cb.callback)
+        if rc != libssh.SSH_OK:
+            raise LibsshChannelException("Failed to set channel callbacks: [%d]" % rc)
+
+    def set_channel_callbacks(self, ChannelCallback cb):
+        """
+        Set callbacks for the channel.
+
+        :param cb: ChannelCallback instance to attach to this channel.
+        """
+        self._set_channel_callbacks(self._libssh_channel, cb)
 
     def poll(self, timeout=-1, stderr=0):
         if timeout < 0:
@@ -204,31 +223,32 @@ cdef class Channel:
         if channel is NULL:
             raise MemoryError
 
-        self._open_session_with_retries(channel)
+        try:
+            self._open_session_with_retries(channel)
 
-        result = CompletedProcess(args=command, returncode=-1, stdout=b'', stderr=b'')
+            result = CompletedProcess(args=command, returncode=-1, stdout=b'', stderr=b'')
 
-        cb = ChannelCallback()
-        cb.set_user_data(result)
-        callbacks.ssh_set_channel_callbacks(channel, &cb.callback)
-        # keep the callback around in the session object to avoid use after free
-        self._session.push_callback(cb)
+            cb = ChannelCallback()
+            cb.set_user_data(result)
+            self._set_channel_callbacks(channel, cb)
 
-        rc = libssh.ssh_channel_request_exec(channel, command_bytes)
-        if rc != libssh.SSH_OK:
-            libssh.ssh_channel_close(channel)
-            libssh.ssh_channel_free(channel)
-            raise LibsshChannelException("Failed to execute command [{0}]: [{1}]".format(command, rc))
+            rc = libssh.ssh_channel_request_exec(channel, command_bytes)
+            if rc != libssh.SSH_OK:
+                raise LibsshChannelException("Failed to execute command [{0}]: [{1}]".format(command, rc))
 
-        # wait before remote writes all data before closing the channel
-        while not libssh.ssh_channel_is_eof(channel):
-            libssh.ssh_channel_poll(channel, 0)
+            # wait before remote writes all data before closing the channel
+            while not libssh.ssh_channel_is_eof(channel):
+                libssh.ssh_channel_poll(channel, 0)
 
-        libssh.ssh_channel_send_eof(channel)
-        result.returncode = libssh.ssh_channel_get_exit_status(channel)
-        if channel is not NULL:
-            libssh.ssh_channel_close(channel)
-            libssh.ssh_channel_free(channel)
+            libssh.ssh_channel_send_eof(channel)
+            result.returncode = libssh.ssh_channel_get_exit_status(channel)
+        finally:
+            cb.set_user_data(None)
+
+            if channel is not NULL:
+                libssh.ssh_channel_close(channel)
+                libssh.ssh_channel_free(channel)
+                channel = NULL
 
         return result
 

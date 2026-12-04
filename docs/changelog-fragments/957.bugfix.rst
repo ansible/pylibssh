@@ -1,0 +1,3 @@
+The instances of :class:`~subprocess.CompletedProcess` and command output
+buffers no longer leak in session callbacks after ``Channel.exec_command()``
+completes execution -- by :user:`Jakuje`.
