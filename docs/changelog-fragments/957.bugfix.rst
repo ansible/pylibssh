@@ -1,0 +1,3 @@
+Prevented :class:`~subprocess.CompletedProcess` instances and command output
+buffers from leaking in session callbacks after ``Channel.exec_command()`` finishes
+--by :user:`Jakuje`.

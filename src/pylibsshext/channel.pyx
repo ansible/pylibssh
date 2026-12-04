@@ -34,8 +34,8 @@ cdef int _process_outputs(libssh.ssh_session session,
                           libssh.uint32_t len,
                           int is_stderr,
                           void *userdata) with gil:
-    if len == 0:
-        return 0
+    if len == 0 or userdata == NULL or userdata == <void *>None:
+        return len
     data_b = <bytes>(<char *>data)[:len]
     result = <object>userdata
     if is_stderr:
@@ -52,7 +52,10 @@ cdef class ChannelCallback:
 
     def set_user_data(self, userdata):
         self._userdata = userdata
-        self.callback.userdata = <void *>self._userdata
+        if userdata is None:
+            self.callback.userdata = NULL
+        else:
+            self.callback.userdata = <void *>self._userdata
 
 cdef class Channel:
     def __cinit__(self, session):
@@ -212,21 +215,23 @@ cdef class Channel:
         # keep the callback around in the session object to avoid use after free
         self._session.push_callback(cb)
 
-        rc = libssh.ssh_channel_request_exec(channel, command.encode("utf-8"))
-        if rc != libssh.SSH_OK:
-            libssh.ssh_channel_close(channel)
-            libssh.ssh_channel_free(channel)
-            raise LibsshChannelException("Failed to execute command [{0}]: [{1}]".format(command, rc))
+        try:
+            rc = libssh.ssh_channel_request_exec(channel, command.encode("utf-8"))
+            if rc != libssh.SSH_OK:
+                raise LibsshChannelException("Failed to execute command [{0}]: [{1}]".format(command, rc))
 
-        # wait before remote writes all data before closing the channel
-        while not libssh.ssh_channel_is_eof(channel):
-            libssh.ssh_channel_poll(channel, 0)
+            # wait before remote writes all data before closing the channel
+            while not libssh.ssh_channel_is_eof(channel):
+                libssh.ssh_channel_poll(channel, 0)
 
-        libssh.ssh_channel_send_eof(channel)
-        result.returncode = libssh.ssh_channel_get_exit_status(channel)
-        if channel is not NULL:
-            libssh.ssh_channel_close(channel)
-            libssh.ssh_channel_free(channel)
+            libssh.ssh_channel_send_eof(channel)
+            result.returncode = libssh.ssh_channel_get_exit_status(channel)
+        finally:
+            if channel is not NULL:
+                libssh.ssh_channel_close(channel)
+                libssh.ssh_channel_free(channel)
+                channel = NULL
+            cb.set_user_data(None)
 
         return result
 
