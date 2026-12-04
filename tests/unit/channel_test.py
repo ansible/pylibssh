@@ -7,6 +7,7 @@ import signal
 import sys
 import time
 import typing as _t
+import weakref
 
 import pytest
 
@@ -118,6 +119,20 @@ def test_exec_command_stderr(ssh_channel: Channel) -> None:
     assert u_cmd.returncode == 0
     assert u_cmd.stderr.decode() == 'Hello World'
     assert u_cmd.stdout.decode() == ''
+
+
+def _exec_command_ref(ssh_channel: Channel) -> weakref.ReferenceType[_t.Any]:
+    """Execute a command and return a weak reference to the result."""
+    res = ssh_channel.exec_command('echo -n LeakTest')
+    assert res.stdout == b'LeakTest'
+    return weakref.ref(res)
+
+
+def test_exec_command_no_leak(ssh_channel: Channel) -> None:
+    """Test that CompletedProcess is not retained in session callbacks."""
+    res_ref = _exec_command_ref(ssh_channel)
+    gc.collect()
+    assert res_ref() is None
 
 
 def test_double_close(ssh_channel: Channel) -> None:
