@@ -152,6 +152,17 @@ default branch -- with `<issue/PR#>.<type>.<n>.rst` for several of
 one type. `docs/changelog-fragments/README.rst` lists the types and
 the full rationale. References use the `sphinx-issues` roles
 (`:pr:`, `:user:`, `:file:`); bylines name people through `:user:`.
+Do not use `:class:` or `:meth:` for `pylibssh`'s own classes and methods
+(`Channel`, `Session`, `SFTP`, `SCP`, etc.): the project's only registered
+exception target is `pylibsshext.errors.LibsshChannelEOFError`, manually
+declared in `docs/api/errors.rst`. Because `nitpicky = True` is enabled in
+`docs/conf.py`, referencing undocumented Cython classes/methods with
+`:class:` or `:meth:` causes Sphinx nitpick warnings that fail the doc
+build in CI. Use double backticks (e.g. ``Channel.exec_command()``) for
+internal project classes and methods. Use API cross-reference roles only
+for registered targets, such as `` :exc:`~pylibsshext.errors.LibsshChannelEOFError` ``
+or targets resolved via Intersphinx (e.g. `` :class:`str` ``). Other
+supported roles, including `:pr:`, `:user:`, and `:file:`, remain appropriate.
 
 ## Credit the people whose work you use
 
