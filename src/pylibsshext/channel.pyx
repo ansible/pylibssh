@@ -196,7 +196,7 @@ cdef class Channel:
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
-    def exec_command(self, command: str) -> CompletedProcess:
+    def exec_command(self, command: str) -> CompletedProcess[bytes]:
         cdef bytes command_bytes = command.encode("utf-8")
 
         # request_exec requires a fresh channel each run, so do not use the existing channel
