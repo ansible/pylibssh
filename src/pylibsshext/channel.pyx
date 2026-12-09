@@ -196,7 +196,9 @@ cdef class Channel:
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
-    def exec_command(self, command):
+    def exec_command(self, command: str) -> CompletedProcess[bytes]:
+        cdef bytes command_bytes = command.encode("utf-8")
+
         # request_exec requires a fresh channel each run, so do not use the existing channel
         cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
         if channel is NULL:
@@ -212,7 +214,7 @@ cdef class Channel:
         # keep the callback around in the session object to avoid use after free
         self._session.push_callback(cb)
 
-        rc = libssh.ssh_channel_request_exec(channel, command.encode("utf-8"))
+        rc = libssh.ssh_channel_request_exec(channel, command_bytes)
         if rc != libssh.SSH_OK:
             libssh.ssh_channel_close(channel)
             libssh.ssh_channel_free(channel)

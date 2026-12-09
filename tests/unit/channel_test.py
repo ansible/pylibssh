@@ -120,6 +120,28 @@ def test_exec_command_stderr(ssh_channel: Channel) -> None:
     assert u_cmd.stdout.decode() == ''
 
 
+def test_exec_command_invalid_type(ssh_channel: Channel) -> None:
+    """Test that exec_command with invalid command type raises upfront."""
+    error_msg = (
+        r"^Argument 'command' has incorrect type \(expected str, got bytes\)$"
+    )
+    with pytest.raises(TypeError, match=error_msg):
+        ssh_channel.exec_command(b'ls')
+    exec_second_command(ssh_channel)
+
+
+def test_exec_command_unencodable_string(
+    sshd_replies_paused_file: pathlib.Path,
+    ssh_session_via_relay: Session,
+    ssh_channel_via_relay: Channel,
+) -> None:
+    """Test that an unencodable command raises UnicodeEncodeError upfront."""
+    ssh_session_via_relay.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+    sshd_replies_paused_file.touch()
+    with pytest.raises(UnicodeEncodeError):
+        ssh_channel_via_relay.exec_command('\ud800')
+
+
 def test_double_close(ssh_channel: Channel) -> None:
     """Test that closing the channel multiple times doesn't explode."""
     for _ in range(3):  # noqa: WPS122

@@ -1,0 +1,3 @@
+Fixed a resource leak in ``Channel.exec_command()`` when called with an invalid
+command, and added upfront type validation to explicitly reject non-:class:`str`
+inputs with a :exc:`TypeError` -- by :user:`Jakuje`.
