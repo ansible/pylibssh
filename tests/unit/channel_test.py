@@ -21,6 +21,7 @@ POLL_TIMEOUT = 5000
 # Lowest possible timeout_usec is 1000 because timeout_usec / 1000 must be > 0,
 # otherwise libssh sets timeout to 10000
 SMALL_TIMEOUT_USEC = 1000
+TIMEOUT_USEC_OPT = 'timeout_usec'
 LARGE_TIMEOUT_SEC = 10
 OUTPUT_DELAY_SEC = 1
 
@@ -57,7 +58,7 @@ def test_open_session_small_timeout(
     # NOTE: An idle local sshd may answer within the timeout, so its
     # NOTE: replies are withheld to make the outcome deterministic.
     sshd_replies_paused_file.touch()
-    ssh_session.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+    ssh_session.set_ssh_options(TIMEOUT_USEC_OPT, SMALL_TIMEOUT_USEC)
     error_msg = '^Failed to open_session'
     with pytest.raises(LibsshChannelException, match=error_msg):
         ssh_session.new_channel()
@@ -82,7 +83,7 @@ def test_open_session_small_timeout_with_retries(
     """Test with a small timeout value and retries set."""
     ssh_session = Session()
     ssh_session_connect_retries(ssh_session)
-    ssh_session.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+    ssh_session.set_ssh_options(TIMEOUT_USEC_OPT, SMALL_TIMEOUT_USEC)
     ssh_channel = ssh_session.new_channel()
     ssh_channel.close()
     ssh_session.close()
@@ -136,10 +137,38 @@ def test_exec_command_unencodable_string(
     ssh_channel_via_relay: Channel,
 ) -> None:
     """Test that an unencodable command raises UnicodeEncodeError upfront."""
-    ssh_session_via_relay.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+    ssh_session_via_relay.set_ssh_options(TIMEOUT_USEC_OPT, SMALL_TIMEOUT_USEC)
     sshd_replies_paused_file.touch()
     with pytest.raises(UnicodeEncodeError):
         ssh_channel_via_relay.exec_command('\ud800')
+
+
+class _PausingSession(Session):  # type: ignore[misc]  # Cython class untyped
+    """A Session subclass that touches a pause sentinel on push_callback."""
+
+    def __init__(self, pause_file: pathlib.Path) -> None:
+        super().__init__()
+        self._pause_file = pause_file
+
+    def push_callback(self, callback: object) -> None:
+        super().push_callback(callback)
+        self.set_ssh_options(TIMEOUT_USEC_OPT, SMALL_TIMEOUT_USEC)
+        self._pause_file.touch()
+
+
+def test_exec_command_request_exec_failure(
+    sshd_replies_paused_file: pathlib.Path,
+    ssh_session_connect_via_relay: _t.Callable[[Session], None],
+) -> None:
+    """Test that a timeout/failure during request_exec raises LibsshChannelException."""
+    session = _PausingSession(sshd_replies_paused_file)
+    ssh_session_connect_via_relay(session)
+    channel = session.new_channel()
+    error_msg = r'^Failed to execute command \[echo -n Fail\]: \[-?\d+\]'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        channel.exec_command('echo -n Fail')
+    channel.close()
+    session.close()
 
 
 def test_exec_command_no_leak(
