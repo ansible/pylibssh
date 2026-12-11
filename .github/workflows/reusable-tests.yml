@@ -137,6 +137,8 @@ jobs:
         # NOTE: Ref: https://docs.brew.sh/FAQ
         HOMEBREW_NO_AUTO_UPDATE: 1
         HOMEBREW_NO_INSTALL_CLEANUP: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       if: >-
         runner.os == 'macOS'
       run: |
