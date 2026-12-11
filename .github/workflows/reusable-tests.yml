@@ -33,6 +33,10 @@ on:  # yamllint disable-line rule:truthy
         description: Sdist filename wildcard
         required: true
         type: string
+      timeout-minutes:
+        description: Deadline for the job to complete
+        required: true
+        type: string
       cache-key-files:
         description: Dependency files cache
         required: true
@@ -73,7 +77,7 @@ jobs:
       ${{ inputs.dist-type }} dist
     runs-on: ${{ inputs.runner-vm-os }}
 
-    timeout-minutes: 7
+    timeout-minutes: ${{ fromJSON(inputs.timeout-minutes) }}
 
     defaults:
       run:

@@ -1046,6 +1046,7 @@ jobs:
         ${{ needs.pre-setup.outputs.project-name }}
       python-version: ${{ matrix.python-version }}
       runner-vm-os: ${{ matrix.runner-vm-os }}
+      timeout-minutes: 7
       dist-type: ${{ matrix.dist-type }}
       release-requested: >-
         ${{ needs.pre-setup.outputs.release-requested }}
@@ -1093,6 +1094,14 @@ jobs:
         ${{ needs.pre-setup.outputs.project-name }}
       python-version: ${{ matrix.python-version }}
       runner-vm-os: ${{ matrix.runner-vm-os }}
+      timeout-minutes: >-
+        ${{
+          case(
+            endsWith(matrix.runner-vm-os, '-intel'),
+            67,
+            7
+          )
+        }}
       dist-type: ${{ matrix.dist-type }}
       release-requested: >-
         ${{ needs.pre-setup.outputs.release-requested }}
