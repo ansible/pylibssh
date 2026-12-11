@@ -128,6 +128,15 @@ jobs:
         runner.os == 'Linux'
       run: sudo apt update && sudo apt install build-essential libssl-dev
     - name: Install libssh and openssl headers on macOS
+      env:
+        # NOTE: Unnecessary automatic upgrades contribute to slow jobs like
+        # NOTE: macOS on Intel hitting timeout, thus making them flaky.
+        # NOTE: Disabling this behavior in Homebrew is an attempt to make
+        # NOTE: the CI more stable.
+        #
+        # NOTE: Ref: https://docs.brew.sh/FAQ
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_CLEANUP: 1
       if: >-
         runner.os == 'macOS'
       run: |
