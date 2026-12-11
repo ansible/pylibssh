@@ -1,0 +1,4 @@
+The CI now allows more time for macOS jobs running on Intel machines to
+complete which eliminates flakiness caused by :program:`brew` falling
+back to performing compilation rather than installing from pre-built
+binaries -- by :user:`webknjaz`.
