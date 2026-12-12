@@ -131,34 +131,6 @@ jobs:
         inputs.dist-type == 'source' &&
         runner.os == 'Linux'
       run: sudo apt update && sudo apt install build-essential libssl-dev
-    - name: Install libssh and openssl headers on macOS
-      env:
-        # NOTE: Unnecessary automatic upgrades contribute to slow jobs like
-        # NOTE: macOS on Intel hitting timeout, thus making them flaky.
-        # NOTE: Disabling this behavior in Homebrew is an attempt to make
-        # NOTE: the CI more stable.
-        #
-        # NOTE: Ref: https://docs.brew.sh/FAQ
-        HOMEBREW_NO_AUTO_UPDATE: 1
-        HOMEBREW_NO_INSTALL_CLEANUP: 1
-        HOMEBREW_NO_INSTALL_UPGRADE: 1
-        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-      if: >-
-        runner.os == 'macOS'
-      run: |
-        brew install libssh
-
-        # NOTE: Homebrew on arm64 isn't on the default compiler search
-        # NOTE: paths and only has libs for one arch, while some Pythons
-        # NOTE: are universal2 builds that compile for both by default.
-        # NOTE: tox only passes `ARCHFLAGS` into its packaging envs when
-        # NOTE: asked to.
-        {
-          echo "CPPFLAGS=-I$(brew --prefix)/include"
-          echo "LDFLAGS=-L$(brew --prefix)/lib"
-          echo "ARCHFLAGS=-arch $(uname -m)"
-          echo 'TOX_OVERRIDE=pkgenv.pass_env+=ARCHFLAGS'
-        } >> "${GITHUB_ENV}"
     - name: Install catchsegv and libssh headers on Linux for cythonize+coverage
       if: >-
         runner.os == 'Linux'
@@ -174,6 +146,35 @@ jobs:
       with:
         source-tarball-name: ${{ inputs.source-tarball-name }}
         workflow-artifact-name: ${{ inputs.dists-artifact-name }}
+
+    - name: Install libssh and openssl headers on macOS
+      env:
+        # NOTE: Unnecessary automatic upgrades contribute to slow jobs like
+        # NOTE: macOS on Intel hitting timeout, thus making them flaky.
+        # NOTE: Disabling this behavior in Homebrew is an attempt to make
+        # NOTE: the CI more stable.
+        #
+        # NOTE: Ref: https://docs.brew.sh/FAQ
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_CLEANUP: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      if: >-
+        runner.os == 'macOS'
+      run: |
+        brew bundle check --no-upgrade || brew bundle install --no-upgrade
+
+        # NOTE: Homebrew on arm64 isn't on the default compiler search
+        # NOTE: paths and only has libs for one arch, while some Pythons
+        # NOTE: are universal2 builds that compile for both by default.
+        # NOTE: tox only passes `ARCHFLAGS` into its packaging envs when
+        # NOTE: asked to.
+        {
+          echo "CPPFLAGS=-I$(brew --prefix)/include"
+          echo "LDFLAGS=-L$(brew --prefix)/lib"
+          echo "ARCHFLAGS=-arch $(uname -m)"
+          echo 'TOX_OVERRIDE=pkgenv.pass_env+=ARCHFLAGS'
+        } >> "${GITHUB_ENV}"
 
     - name: Set up pip cache
       uses: re-actors/cache-python-deps@release/v1
