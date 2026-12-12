@@ -93,9 +93,11 @@ per-file-ignores =
   # and finally it's impossible to
   # have <= members in tests (WPS202), including many local vars (WPS210):
   # ANN001 Missing type annotation for function argument 'legacy_manylinux_tag' — FIXME
+  # ANN101 Missing type annotation for self in method
+  # ANN102 Missing type annotation for cls in classmethod
   # ANN201 Missing return type annotation for public function — FIXME
   # ANN202 Missing return type annotation for protected function — FIXME
-  tests/**.py: ANN001, ANN201, ANN202, S101, S404, S603, WPS202, WPS210
+  tests/**.py: ANN001, ANN101, ANN102, ANN201, ANN202, S101, S404, S603, WPS202, WPS210
 
 
 # Count the number of occurrences of each error/warning code and print a report:

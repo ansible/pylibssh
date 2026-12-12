@@ -19,12 +19,13 @@
 from pylibsshext.includes cimport callbacks, libssh
 
 
+cdef class ChannelCallback:
+    cdef callbacks.ssh_channel_callbacks_struct callback
+    cdef readonly _userdata
+
 cdef class Channel:
-    cdef  _session
+    cdef readonly _session
     cdef libssh.ssh_channel _libssh_channel
     cdef libssh.ssh_session _libssh_session
     cdef _open_session_with_retries(self, libssh.ssh_channel test_channel)
-
-cdef class ChannelCallback:
-    cdef callbacks.ssh_channel_callbacks_struct callback
-    cdef _userdata
+    cdef _set_channel_callbacks(self, libssh.ssh_channel channel, ChannelCallback cb)
