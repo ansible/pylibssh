@@ -1,0 +1,5 @@
+The infra now stores dependencies installed by :program:`brew` coming
+in the dedicated :file:`Brewfile` -- by :user:`webknjaz`.
+
+This is similar to how other package management ecosystems list things
+to install.
