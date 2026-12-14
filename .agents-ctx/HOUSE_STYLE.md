@@ -39,6 +39,10 @@ the PEP 621 `[project]` table of `pyproject.toml` (see
   convention (e.g. `pytest_plugins`).
 - Single quotes for inline strings, triple-double quotes for
   multi-line strings.
+- Use f-strings for string interpolation over `.format()` or `%`
+  formatting everywhere (both in Python and Cython sources). Do not
+  replicate legacy `%` or `.format()` formatting from surrounding
+  code when adding or updating strings or exception messages.
 - `from __future__ import annotations` in every *new* `.py`
   module. Don't add it to existing modules as a side effect of an
   unrelated change, and not in Cython sources.

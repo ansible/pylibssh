@@ -230,7 +230,6 @@ not the house style.
 
 ## Common micro-conventions flagged in review
 
-- f-strings over `.format()`/`%` formatting.
 - `contextlib.suppress()` over bare `try`/`except: pass`.
 - No monkey-patching stdlib.
 - Public vs. private intent must be explicit -- prefix with `_` if
