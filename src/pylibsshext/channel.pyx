@@ -208,7 +208,8 @@ cdef class Channel:
 
         if not isinstance(command, str):
             raise TypeError(
-                f"Argument 'command' has incorrect type (expected str, got {type(command).__name__})"
+                f"Argument 'command' has incorrect type (expected str, "
+                f"got {type(command).__name__})"
             )
         command_bytes = command.encode("utf-8")
 
