@@ -2,4 +2,4 @@
 :exc:`~pylibsshext.errors.LibsshChannelException` when the SSH channel
 fails while waiting for the remote command to finish.
 
--- by :user:`ganeshrn` and :user:`Jakuje`
+-- by :user:`ganeshrn`, :user:`Jakuje`, and :user:`webknjaz`

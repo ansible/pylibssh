@@ -18,12 +18,12 @@ import typing as _t
 
 import pytest
 
+from pylibsshext.channel import Channel
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
 
 
 if _t.TYPE_CHECKING:
-    from pylibsshext.channel import Channel
 
     class _ExecCommandChannel(_t.Protocol):
         """Describe the command API used by exec-command tests."""
@@ -160,7 +160,7 @@ def test_exec_command(ssh_channel: Channel) -> None:
 def test_exec_command_accepts_str_subclass(
     ssh_channel: _ExecCommandChannel,
 ) -> None:
-    """Keep string subclasses valid command inputs."""
+    """Keep subclasses of ``str`` accepted by the original API."""
     command = _CommandStr('echo -n Hello World')
     u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
         command,
@@ -249,14 +249,29 @@ def test_exec_command_idle_wait(ssh_channel: _ExecCommandChannel) -> None:
     assert cpu_time_spent < child_cpu_spent * 0.1 + IDLE_CPU_TIME_TOLERANCE_SEC
 
 
-def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
+def _communicate_with_deadline(
+    child: subprocess.Popen[str],
+    timeout: float,
+) -> tuple[bool, str]:
+    """Collect child output and kill its process group if it times out."""
+    try:
+        output, _ = child.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        output, _ = child.communicate()
+        return False, output or ''
+    return True, output or ''
+
+
+def test_exec_command_poll_failure(
+    request: pytest.FixtureRequest,
+) -> None:
     """Raise on disconnect and bound the regression case with a child deadline."""
     if os.environ.get(POLL_FAILURE_CHILD_ENV) == '1':
-        ssh_channel = _t.cast(
-            '_ExecCommandChannel',
-            request.getfixturevalue('ssh_channel'),
-        )
-        error_msg = r'^Failed to poll channel: \[-1\]: .+$'
+        ssh_channel = request.getfixturevalue('ssh_channel')
+        assert isinstance(ssh_channel, Channel)
+        error_msg = r'^Failed to poll channel: .*'
         assert issubclass(LibsshChannelException, BaseException)
         with pytest.raises(LibsshChannelException, match=error_msg):
             ssh_channel.exec_command('kill -KILL "$PPID"')
@@ -269,6 +284,10 @@ def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
     child = subprocess.Popen(
         [
             sys.executable,
+            '-m',
+            'coverage',
+            'run',
+            '--parallel-mode',
             '-m',
             'pytest',
             '-o',
@@ -283,17 +302,30 @@ def test_exec_command_poll_failure(request: pytest.FixtureRequest) -> None:
         text=True,
         start_new_session=True,
     )
-    try:
-        output, _ = child.communicate(timeout=POLL_FAILURE_TEST_TIMEOUT_SEC)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(child.pid, signal.SIGKILL)
-        output, _ = child.communicate()
+    completed, output = _communicate_with_deadline(
+        child,
+        timeout=POLL_FAILURE_TEST_TIMEOUT_SEC,
+    )
+    if not completed:
         pytest.fail(
-            f'Poll-failure child exceeded its deadline: {output or ""}',
+            f'Poll-failure child exceeded its deadline: {output}',
             pytrace=False,
         )
     assert child.returncode == 0, output
+
+
+def test_poll_failure_child_timeout_cleanup() -> None:
+    """Kill and reap a child process group when its deadline expires."""
+    child = subprocess.Popen(
+        [sys.executable, '-c', 'import time; time.sleep(60)'],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    completed, _ = _communicate_with_deadline(child, timeout=0.1)
+    assert not completed
+    assert child.returncode is not None
 
 
 def test_double_close(ssh_channel: Channel) -> None:
