@@ -1,8 +1,6 @@
 # flake8: noqa: WPS201
 """Tests suite for channel."""
 
-from __future__ import annotations
-
 import contextlib
 import gc
 import hashlib
@@ -21,23 +19,6 @@ import pytest
 from pylibsshext.channel import Channel
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelException
 from pylibsshext.session import Session
-
-
-if _t.TYPE_CHECKING:
-
-    class _ExecCommandChannel(_t.Protocol):
-        """Describe the command API used by exec-command tests."""
-
-        def exec_command(
-            self: _ExecCommandChannel,
-            command: str,
-        ) -> subprocess.CompletedProcess[bytes]: ...
-
-
-class _CommandStr(str):  # noqa: FURB189, WPS600 - must exercise an actual ``str`` subclass
-    """String subclass for checking ``exec_command()`` compatibility."""
-
-    __slots__ = ()
 
 
 COMMAND_TIMEOUT = 30
@@ -157,18 +138,6 @@ def test_exec_command(ssh_channel: Channel) -> None:
     exec_second_command(ssh_channel)
 
 
-def test_exec_command_accepts_str_subclass(
-    ssh_channel: _ExecCommandChannel,
-) -> None:
-    """Keep subclasses of ``str`` accepted by the original API."""
-    command = _CommandStr('echo -n Hello World')
-    u_cmd: subprocess.CompletedProcess[bytes] = ssh_channel.exec_command(
-        command,
-    )
-    assert u_cmd.returncode == 0
-    assert u_cmd.stdout == b'Hello World'
-
-
 def test_exec_command_stderr(ssh_channel: Channel) -> None:
     """Test getting the stderr of a remotely executed command."""
     u_cmd = ssh_channel.exec_command('echo -n Hello World 1>&2')
@@ -206,7 +175,7 @@ def test_exec_command_unencodable_string(
 )
 def test_exec_command_whole_output(
     output_len: int,
-    ssh_channel: _ExecCommandChannel,
+    ssh_channel: Channel,
 ) -> None:
     """Test that ``exec_command()`` returns the complete output streams.
 
@@ -224,7 +193,7 @@ def test_exec_command_whole_output(
     assert u_cmd.stderr == hashlib.shake_256(stderr_seed).digest(output_len)
 
 
-def test_exec_command_idle_wait(ssh_channel: _ExecCommandChannel) -> None:
+def test_exec_command_idle_wait(ssh_channel: Channel) -> None:
     """Compare idle-wait CPU use with a concurrent CPU-bound process.
 
     The CPU-bound child provides a baseline under the same scheduler and

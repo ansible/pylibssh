@@ -20,14 +20,10 @@ import time
 import typing as _t
 from io import BytesIO
 
-import cython
-
 from libc.string cimport memset
 
 from pylibsshext.errors cimport LibsshChannelException
-
 from pylibsshext.errors import LibsshChannelEOFError, LibsshChannelReadFailure
-
 from pylibsshext.session cimport get_libssh_session, get_session_retries
 
 from subprocess import CompletedProcess
@@ -214,7 +210,6 @@ cdef class Channel:
                 libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
-    @cython.annotation_typing(False)
     def exec_command(self, command: str) -> CompletedProcess[bytes]:
         """Execute a UTF-8 command and return captured output as bytes."""
         cdef bytes command_bytes
@@ -222,11 +217,6 @@ cdef class Channel:
         cdef libssh.ssh_channel channel
         cdef ChannelCallback cb = None
 
-        if not isinstance(command, str):
-            raise TypeError(
-                f"Argument 'command' has incorrect type (expected str, "
-                f"got {type(command).__name__})"
-            )
         command_bytes = command.encode("utf-8")
 
         # request_exec requires a fresh channel each run, so do not use the existing channel
