@@ -1,0 +1,5 @@
+The :pypi:`cibuildwheel` config now lives in :file:`.cibuildwheel.toml`
+-- by :user:`webknjaz`.
+
+This allows for nice separation of concern and clean on-scale cross-repo
+mass maintenance.
