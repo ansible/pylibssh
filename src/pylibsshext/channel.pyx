@@ -106,6 +106,8 @@ cdef class Channel:
         self._session.push_callback(cb)
         rc = callbacks.ssh_set_channel_callbacks(channel, &cb.callback)
         if rc != libssh.SSH_OK:
+            self._session._channel_callbacks.pop()
+            cb.set_user_data(None)
             raise LibsshChannelException(f"Failed to set channel callbacks: [{rc}]")
 
     def set_channel_callbacks(self, ChannelCallback cb):

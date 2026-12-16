@@ -187,6 +187,7 @@ def test_set_channel_callbacks_closed_channel(ssh_channel: Channel) -> None:
     error_msg = r'^Failed to set channel callbacks: \[-1\]'
     with pytest.raises(LibsshChannelException, match=error_msg):
         ssh_channel.set_channel_callbacks(cb)
+    assert cb not in ssh_channel._session._channel_callbacks
 
 
 def test_double_close(ssh_channel: Channel) -> None:
