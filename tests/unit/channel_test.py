@@ -180,6 +180,15 @@ def test_channel_callback_null_userdata(ssh_channel: Channel) -> None:
         ssh_channel.poll(timeout=POLL_TIMEOUT)
 
 
+def test_set_channel_callbacks_closed_channel(ssh_channel: Channel) -> None:
+    """Test that setting channel callbacks on a closed channel raises."""
+    cb = ChannelCallback()
+    ssh_channel.close()
+    error_msg = r'^Failed to set channel callbacks: \[-1\]'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        ssh_channel.set_channel_callbacks(cb)
+
+
 def test_double_close(ssh_channel: Channel) -> None:
     """Test that closing the channel multiple times doesn't explode."""
     for _ in range(3):  # noqa: WPS122
