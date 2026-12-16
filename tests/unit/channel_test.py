@@ -68,6 +68,19 @@ def ssh_channel(ssh_client_session: Session) -> _t.Iterator[Channel]:
         chan.close()
 
 
+class _PausingSession(Session):  # type: ignore[misc]  # Cython class untyped
+    """Pause relay replies after exec callbacks are registered."""
+
+    def __init__(self, pause_file: pathlib.Path) -> None:
+        super().__init__()
+        self._pause_file = pause_file
+
+    def push_callback(self, callback: object) -> None:
+        super().push_callback(callback)
+        self.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+        self._pause_file.touch()
+
+
 def test_open_session_small_timeout(
     sshd_replies_paused_file: pathlib.Path,
     ssh_session_connect_via_relay: _t.Callable[[Session], None],
@@ -88,6 +101,26 @@ def test_open_session_small_timeout(
     with pytest.raises(LibsshChannelException, match=error_msg):
         ssh_session.new_channel()
     ssh_session.close()
+
+
+def test_exec_command_open_session_failure(
+    sshd_replies_paused_file: pathlib.Path,
+    ssh_session_connect_via_relay: _t.Callable[[Session], None],
+) -> None:
+    """Free the temporary command channel when opening its SSH session fails."""
+    ssh_session = Session()
+    ssh_session_connect_via_relay(ssh_session)
+    ssh_channel = ssh_session.new_channel()
+    try:
+        sshd_replies_paused_file.touch()
+        ssh_session.set_ssh_options('timeout_usec', SMALL_TIMEOUT_USEC)
+        error_msg = '^Failed to open_session'
+        with pytest.raises(LibsshChannelException, match=error_msg):
+            ssh_channel.exec_command('echo -n Fail')
+    finally:
+        sshd_replies_paused_file.unlink(missing_ok=True)
+        ssh_channel.close()
+        ssh_session.close()
 
 
 def test_open_session_large_timeout(
@@ -166,6 +199,21 @@ def test_exec_command_unencodable_string(
     sshd_replies_paused_file.touch()
     with pytest.raises(UnicodeEncodeError):
         ssh_channel_via_relay.exec_command('\ud800')
+
+
+def test_exec_command_request_exec_failure(
+    sshd_replies_paused_file: pathlib.Path,
+    ssh_session_connect_via_relay: _t.Callable[[Session], None],
+) -> None:
+    """Raise when the server does not reply to the exec request in time."""
+    session = _PausingSession(sshd_replies_paused_file)
+    ssh_session_connect_via_relay(session)
+    channel = session.new_channel()
+    error_msg = r'^Failed to execute command \[echo -n Fail\]: \[-?\d+\]'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        channel.exec_command('echo -n Fail')
+    channel.close()
+    session.close()
 
 
 @pytest.mark.parametrize(
@@ -275,7 +323,8 @@ def test_exec_command_poll_failure(
         child,
         timeout=POLL_FAILURE_TEST_TIMEOUT_SEC,
     )
-    if not completed:
+    # This is only reached if the regression test itself hangs.
+    if not completed:  # pragma: no cover
         pytest.fail(
             f'Poll-failure child exceeded its deadline: {output}',
             pytrace=False,
