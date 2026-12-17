@@ -27,6 +27,7 @@ jobs:
         case(
           matrix.IMAGE.ARCH == 'ppc64le', 60,
           matrix.IMAGE.ARCH == 's390x', 50,
+          matrix.IMAGE.ARCH == 'riscv64', 60,
           8,
         )
       }}
@@ -55,6 +56,9 @@ jobs:
             ARCH: arm
             HOST_OS: ubuntu-24.04-arm
           YEAR: _2_31  # There are no base images prior to 2.31 for this arch
+        - IMAGE:
+            ARCH: riscv64
+          YEAR: _2_39  # There are no base images prior to 2.39 for this arch
 
     env:
       LIBSSH_VERSION: 0.12.2
