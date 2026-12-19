@@ -25,20 +25,46 @@ _DEFAULT_RECONNECT_ATTEMPT_DELAY = (
 )
 
 
+class ServiceExitedError(RuntimeError):
+    """A service process exited before accepting connections."""
+
+
+def _ensure_svc_running(
+    *,
+    svc_addr: tuple[str, int],
+    service_proc: subprocess.Popen[bytes] | None,
+) -> None:
+    """Check that the service process, if any, has not exited.
+
+    :param svc_addr: Hostname and port tuple the service was to listen on.
+    :param service_proc: The service process to check.
+    :raises ServiceExitedError: If the service process exited.
+    """
+    if service_proc is None:
+        return
+
+    exit_code = service_proc.poll()
+    if exit_code is not None:
+        host, port = svc_addr
+        exit_msg = (
+            f'Service at {host!s}:{port!s} exited with code {exit_code!s} '
+            'before accepting connections'
+        )
+        raise ServiceExitedError(exit_msg) from SystemExit(exit_code)
+
+
 def wait_for_svc_ready_state(
-    host: str,
-    port: int,
+    svc_addr: tuple[str, int],
     clientkey_path: pathlib.Path,
     timeout_seconds: float = 10,
     reconnect_attempt_delay: float = _DEFAULT_RECONNECT_ATTEMPT_DELAY,
+    *,
+    service_proc: subprocess.Popen[bytes] | None = None,
 ) -> None:
     """Verify that the service is up and running.
 
-    :param host: Hostname.
-    :type host: str
-
-    :param port: Port.
-    :type port: int
+    :param svc_addr: Hostname and port tuple.
+    :type svc_addr: tuple[str, int]
 
     :param clientkey_path: Path to the client private key.
     :type clientkey_path: pathlib.Path
@@ -49,8 +75,12 @@ def wait_for_svc_ready_state(
     :param reconnect_attempt_delay: Time to sleep between retries.
     :type reconnect_attempt_delay: float
 
+    :param service_proc: The service process, to stop waiting once it exits.
+    :type service_proc: subprocess.Popen[bytes] | None
+
     # noqa: DAR401
     """
+    host, port = svc_addr
     cmd = [
         '/usr/bin/ssh',
         '-F/dev/null',  # or -Fnone
@@ -72,6 +102,7 @@ def wait_for_svc_ready_state(
     deadline = time.monotonic() + timeout_seconds
     rc = -1
     while rc != 0 and time.monotonic() < deadline:
+        _ensure_svc_running(svc_addr=svc_addr, service_proc=service_proc)
         check_result = subprocess.run(cmd, check=False)
         rc = check_result.returncode
         if rc != 0:
