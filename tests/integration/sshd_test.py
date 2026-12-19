@@ -17,6 +17,10 @@ LISTEN_ADDRESS = '127.0.0.1'
 MAX_PORT_NUMBER = 65535
 PERMISSIVE_MAX_AUTH_TRIES = 20
 SSHD_TEST_USER = 'root'
+TEST_SSHD_PID_FILENAME = 'test-sshd.pid'
+
+
+_AUTH_METHOD_STATES = ('no', 'yes')
 
 
 def _auth_opts(
@@ -27,11 +31,15 @@ def _auth_opts(
     pubkey: bool = False,
 ) -> tuple[str, ...]:
     """Build sshd options that enable the requested authentication methods."""
-    return (
-        f'-oPasswordAuthentication={"yes" if password else "no"}',
-        f'-oKbdInteractiveAuthentication={"yes" if kbd_interactive else "no"}',
-        f'-oGSSAPIAuthentication={"yes" if gssapi else "no"}',
-        f'-oPubkeyAuthentication={"yes" if pubkey else "no"}',
+    auth_methods = (
+        ('-oPasswordAuthentication=', password),
+        ('-oKbdInteractiveAuthentication=', kbd_interactive),
+        ('-oGSSAPIAuthentication=', gssapi),
+        ('-oPubkeyAuthentication=', pubkey),
+    )
+    return tuple(
+        option + _AUTH_METHOD_STATES[enabled]
+        for option, enabled in auth_methods
     )
 
 
@@ -136,7 +144,7 @@ def permissive_auth_sshd_addr(
     sshd_proc = _start_test_sshd(
         auth_opts=ALL_AUTH_OPTS,
         hostkey_path=sshd_hostkey_path,
-        pid_file=sshd_path / 'test-sshd.pid',
+        pid_file=sshd_path / TEST_SSHD_PID_FILENAME,
         port=free_port_num,
     )
     yield (LISTEN_ADDRESS, free_port_num)
@@ -153,7 +161,7 @@ def no_gssapi_sshd_addr(
     sshd_proc = _start_test_sshd(
         auth_opts=NO_GSSAPI_AUTH_OPTS,
         hostkey_path=sshd_hostkey_path,
-        pid_file=sshd_path / 'test-sshd.pid',
+        pid_file=sshd_path / TEST_SSHD_PID_FILENAME,
         port=free_port_num,
     )
     yield (LISTEN_ADDRESS, free_port_num)
@@ -170,7 +178,7 @@ def no_auth_sshd_addr(
     sshd_proc = _start_test_sshd(
         auth_opts=NO_AUTH_OPTS,
         hostkey_path=sshd_hostkey_path,
-        pid_file=sshd_path / 'test-sshd.pid',
+        pid_file=sshd_path / TEST_SSHD_PID_FILENAME,
         port=free_port_num,
     )
     yield (LISTEN_ADDRESS, free_port_num)
@@ -187,7 +195,7 @@ def disconnecting_sshd_addr(
     sshd_proc = _start_test_sshd(
         auth_opts=ALL_AUTH_OPTS,
         hostkey_path=sshd_hostkey_path,
-        pid_file=sshd_path / 'test-sshd.pid',
+        pid_file=sshd_path / TEST_SSHD_PID_FILENAME,
         port=free_port_num,
         max_auth_tries=1,
     )
@@ -205,7 +213,7 @@ def kbd_only_disconnecting_sshd_addr(
     sshd_proc = _start_test_sshd(
         auth_opts=_auth_opts(kbd_interactive=True),
         hostkey_path=sshd_hostkey_path,
-        pid_file=sshd_path / 'test-sshd.pid',
+        pid_file=sshd_path / TEST_SSHD_PID_FILENAME,
         port=free_port_num,
         max_auth_tries=1,
     )
@@ -268,7 +276,7 @@ def test_connect_no_auth_methods_raises(
     assert not ssh_session.is_connected
 
 
-def test_connect_disconnect_during_interactive_auth_raises(
+def test_connect_disconnect_during_kbd_raises(
     kbd_only_disconnecting_sshd_addr: tuple[str, int],
 ) -> None:
     """Check that a server disconnect during the keyboard-interactive exchange raises."""
@@ -285,6 +293,7 @@ def test_connect_disconnect_during_interactive_auth_raises(
             password=incorrect_password,
             host_key_checking=False,
         )
+    assert isinstance(exc_info.value.__cause__, LibsshSessionException)
     assert not ssh_session.is_connected
 
 
