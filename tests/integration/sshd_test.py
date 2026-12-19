@@ -41,7 +41,11 @@ ALL_AUTH_OPTS = _auth_opts(
     gssapi=True,
     pubkey=True,
 )
-NO_GSSAPI_AUTH_OPTS = _auth_opts(password=True, kbd_interactive=True, pubkey=True)
+NO_GSSAPI_AUTH_OPTS = _auth_opts(
+    password=True,
+    kbd_interactive=True,
+    pubkey=True,
+)
 NO_AUTH_OPTS = _auth_opts()
 
 
