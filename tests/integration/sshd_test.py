@@ -1,4 +1,4 @@
-"""Sanity tests for sshd-related helpers."""
+"""Sanity tests for sshd helpers and `Session.connect()` authentication flows."""
 
 import pathlib
 import socket
@@ -17,18 +17,32 @@ LISTEN_ADDRESS = '127.0.0.1'
 MAX_PORT_NUMBER = 65535
 PERMISSIVE_MAX_AUTH_TRIES = 20
 SSHD_TEST_USER = 'root'
-ALL_AUTH_OPTS = (
-    '-oPasswordAuthentication=yes',
-    '-oKbdInteractiveAuthentication=yes',
-    '-oGSSAPIAuthentication=yes',
-    '-oPubkeyAuthentication=yes',
+
+
+def _auth_opts(
+    *,
+    password: bool = False,
+    kbd_interactive: bool = False,
+    gssapi: bool = False,
+    pubkey: bool = False,
+) -> tuple[str, ...]:
+    """Build sshd options that enable the requested authentication methods."""
+    return (
+        f'-oPasswordAuthentication={"yes" if password else "no"}',
+        f'-oKbdInteractiveAuthentication={"yes" if kbd_interactive else "no"}',
+        f'-oGSSAPIAuthentication={"yes" if gssapi else "no"}',
+        f'-oPubkeyAuthentication={"yes" if pubkey else "no"}',
+    )
+
+
+ALL_AUTH_OPTS = _auth_opts(
+    password=True,
+    kbd_interactive=True,
+    gssapi=True,
+    pubkey=True,
 )
-NO_AUTH_OPTS = (
-    '-oPasswordAuthentication=no',
-    '-oKbdInteractiveAuthentication=no',
-    '-oGSSAPIAuthentication=no',
-    '-oPubkeyAuthentication=no',
-)
+NO_GSSAPI_AUTH_OPTS = _auth_opts(password=True, kbd_interactive=True, pubkey=True)
+NO_AUTH_OPTS = _auth_opts()
 
 
 @pytest.mark.usefixtures('ssh_client_session')
@@ -79,6 +93,7 @@ def _start_test_sshd(
     """Spawn an sshd with the given authentication methods."""
     sshd_cmd = make_sshd_command(
         *auth_opts,
+        '-oAuthorizedKeysFile=none',
         f'-oMaxAuthTries={max_auth_tries}',
         hostkey_path=hostkey_path,
         pid_file=pid_file,
@@ -112,10 +127,27 @@ def permissive_auth_sshd_addr(
     free_port_num: int,
     sshd_hostkey_path: pathlib.Path,
     sshd_path: pathlib.Path,
-) -> _t.Iterator[tuple[str, int]]:
+) -> _t.Generator[tuple[str, int], None, None]:
     """Spawn an sshd that allows many authentication attempts."""
     sshd_proc = _start_test_sshd(
         auth_opts=ALL_AUTH_OPTS,
+        hostkey_path=sshd_hostkey_path,
+        pid_file=sshd_path / 'test-sshd.pid',
+        port=free_port_num,
+    )
+    yield (LISTEN_ADDRESS, free_port_num)
+    _stop_test_sshd(sshd_proc=sshd_proc)
+
+
+@pytest.fixture
+def no_gssapi_sshd_addr(
+    free_port_num: int,
+    sshd_hostkey_path: pathlib.Path,
+    sshd_path: pathlib.Path,
+) -> _t.Generator[tuple[str, int], None, None]:
+    """Spawn an sshd that enables credential-based methods but not GSSAPI."""
+    sshd_proc = _start_test_sshd(
+        auth_opts=NO_GSSAPI_AUTH_OPTS,
         hostkey_path=sshd_hostkey_path,
         pid_file=sshd_path / 'test-sshd.pid',
         port=free_port_num,
@@ -129,7 +161,7 @@ def no_auth_sshd_addr(
     free_port_num: int,
     sshd_hostkey_path: pathlib.Path,
     sshd_path: pathlib.Path,
-) -> _t.Iterator[tuple[str, int]]:
+) -> _t.Generator[tuple[str, int], None, None]:
     """Spawn an sshd that does not allow any authentication method."""
     sshd_proc = _start_test_sshd(
         auth_opts=NO_AUTH_OPTS,
@@ -146,10 +178,28 @@ def disconnecting_sshd_addr(
     free_port_num: int,
     sshd_hostkey_path: pathlib.Path,
     sshd_path: pathlib.Path,
-) -> _t.Iterator[tuple[str, int]]:
+) -> _t.Generator[tuple[str, int], None, None]:
     """Spawn an sshd that disconnects after the first failed authentication."""
     sshd_proc = _start_test_sshd(
         auth_opts=ALL_AUTH_OPTS,
+        hostkey_path=sshd_hostkey_path,
+        pid_file=sshd_path / 'test-sshd.pid',
+        port=free_port_num,
+        max_auth_tries=1,
+    )
+    yield (LISTEN_ADDRESS, free_port_num)
+    _stop_test_sshd(sshd_proc=sshd_proc)
+
+
+@pytest.fixture
+def kbd_only_disconnecting_sshd_addr(
+    free_port_num: int,
+    sshd_hostkey_path: pathlib.Path,
+    sshd_path: pathlib.Path,
+) -> _t.Generator[tuple[str, int], None, None]:
+    """Spawn an sshd with only keyboard-interactive that disconnects after one failed attempt."""
+    sshd_proc = _start_test_sshd(
+        auth_opts=_auth_opts(kbd_interactive=True),
         hostkey_path=sshd_hostkey_path,
         pid_file=sshd_path / 'test-sshd.pid',
         port=free_port_num,
@@ -181,7 +231,7 @@ def test_connect_all_auth_methods_fail_raises(
     with pytest.raises(
         LibsshSessionException,
         match='Failed to authenticate with gssapi-with-mic',
-    ):
+    ) as exc_info:
         ssh_session.connect(
             host=permissive_auth_sshd_addr[0],
             port=permissive_auth_sshd_addr[1],
@@ -190,6 +240,7 @@ def test_connect_all_auth_methods_fail_raises(
             private_key=untrusted_key_path.read_bytes(),
             host_key_checking=False,
         )
+    assert isinstance(exc_info.value.__cause__, LibsshSessionException)
     assert not ssh_session.is_connected
 
 
@@ -213,6 +264,45 @@ def test_connect_no_auth_methods_raises(
     assert not ssh_session.is_connected
 
 
+def test_connect_disconnect_during_interactive_auth_raises(
+    kbd_only_disconnecting_sshd_addr: tuple[str, int],
+) -> None:
+    """Check that a server disconnect during the keyboard-interactive exchange raises."""
+    ssh_session = Session()
+    incorrect_password = 'wrong-password'  # noqa: S105  # wrong on purpose
+    with pytest.raises(
+        LibsshSessionException,
+        match='Session was disconnected',
+    ) as exc_info:
+        ssh_session.connect(
+            host=kbd_only_disconnecting_sshd_addr[0],
+            port=kbd_only_disconnecting_sshd_addr[1],
+            user=SSHD_TEST_USER,
+            password=incorrect_password,
+            host_key_checking=False,
+        )
+    assert not ssh_session.is_connected
+
+
+def test_connect_no_credentials_raises(
+    no_gssapi_sshd_addr: tuple[str, int],
+) -> None:
+    """Check that connecting without any credentials raises."""
+    ssh_session = Session()
+    with pytest.raises(
+        LibsshSessionException,
+        match='Failed to find any acceptable way to authenticate',
+    ):
+        ssh_session.connect(
+            host=no_gssapi_sshd_addr[0],
+            port=no_gssapi_sshd_addr[1],
+            user=SSHD_TEST_USER,
+            look_for_keys=False,
+            host_key_checking=False,
+        )
+    assert not ssh_session.is_connected
+
+
 def test_connect_disconnect_during_auth_raises(
     disconnecting_sshd_addr: tuple[str, int],
 ) -> None:
@@ -222,7 +312,7 @@ def test_connect_disconnect_during_auth_raises(
     with pytest.raises(
         LibsshSessionException,
         match='Session was disconnected',
-    ):
+    ) as exc_info:
         ssh_session.connect(
             host=disconnecting_sshd_addr[0],
             port=disconnecting_sshd_addr[1],
@@ -230,3 +320,5 @@ def test_connect_disconnect_during_auth_raises(
             password=incorrect_password,
             host_key_checking=False,
         )
+    assert isinstance(exc_info.value.__cause__, LibsshSessionException)
+    assert not ssh_session.is_connected

@@ -264,7 +264,7 @@ cdef class Session(object):
         :raises LibsshSessionException: If the connection or the authentication
             fails, or if the server disconnects during authentication.
         """
-        cdef LibsshSessionException saved_exception = None
+        cdef LibsshSessionException auth_err_cause = None
 
         for key in kwargs:
             if (key in OPTS_MAP or key in OPTS_DIR_MAP) and (kwargs[key] is not None):
@@ -293,85 +293,64 @@ cdef class Session(object):
 
         supported_auth = libssh.ssh_userauth_list(self._libssh_session, NULL)
 
+        # Authentication methods to attempt, in the order of preference
+        auth_methods = []
         if kwargs.get('private_key') and supported_auth & libssh.SSH_AUTH_METHOD_PUBLICKEY:
             # try authenticating with a given private key
-            try:
-                self.authenticate_specific_pubkey(
+            auth_methods.append(
+                lambda: self.authenticate_specific_pubkey(
                     kwargs['private_key'],
                     kwargs.get('private_key_password'),
                 )
-            except LibsshSessionException as libssh_auth_err:
-                if not libssh.ssh_is_connected(self._libssh_session):
-                    libssh.ssh_disconnect(self._libssh_session)
-                    raise LibsshSessionException(
-                        'Session was disconnected during authentication'
-                    ) from libssh_auth_err
-                saved_exception = libssh_auth_err
-            else:
-                return
-
+            )
         if kwargs.get('password') and supported_auth & libssh.SSH_AUTH_METHOD_PASSWORD:
             # try authenticating with a password
-            try:
-                self.authenticate_password(kwargs["password"])
-            except LibsshSessionException as libssh_auth_err:
-                if not libssh.ssh_is_connected(self._libssh_session):
-                    libssh.ssh_disconnect(self._libssh_session)
-                    raise LibsshSessionException(
-                        'Session was disconnected during authentication'
-                    ) from libssh_auth_err
-                saved_exception = libssh_auth_err
-            else:
-                return
-
+            auth_methods.append(lambda: self.authenticate_password(kwargs['password']))
         if kwargs.get('password') and supported_auth & libssh.SSH_AUTH_METHOD_INTERACTIVE:
             # try authenticating with keyboard-interactive
             # This will be neither user-interactive nor involve a keyboard,
             # but rather emulate the exchange using the provided password
-            try:
-                self.authenticate_interactive(kwargs["password"], expected_prompt=kwargs.get("password_prompt"))
-            except LibsshSessionException as libssh_auth_err:
-                if not libssh.ssh_is_connected(self._libssh_session):
-                    libssh.ssh_disconnect(self._libssh_session)
-                    raise LibsshSessionException(
-                        'Session was disconnected during authentication'
-                    ) from libssh_auth_err
-                saved_exception = libssh_auth_err
-            else:
-                return
-
+            auth_methods.append(
+                lambda: self.authenticate_interactive(
+                    kwargs['password'],
+                    expected_prompt=kwargs.get('password_prompt'),
+                )
+            )
         if kwargs.get('look_for_keys', True) and supported_auth & libssh.SSH_AUTH_METHOD_PUBLICKEY:
             # try authenticating with public keys
-            try:
-                self.authenticate_pubkey()
-            except LibsshSessionException as libssh_auth_err:
-                if not libssh.ssh_is_connected(self._libssh_session):
-                    libssh.ssh_disconnect(self._libssh_session)
-                    raise LibsshSessionException(
-                        'Session was disconnected during authentication'
-                    ) from libssh_auth_err
-                saved_exception = libssh_auth_err
-            else:
-                return
-
+            auth_methods.append(self.authenticate_pubkey)
         if supported_auth & libssh.SSH_AUTH_METHOD_GSSAPI_MIC:
             # try authenticating with GSSAPI with mic
+            auth_methods.append(self.authenticate_gssapi_with_mic)
+
+        if not libssh.ssh_is_connected(self._libssh_session):
+            libssh.ssh_disconnect(self._libssh_session)
+            raise LibsshSessionException(
+                'Session was disconnected during authentication',
+            )
+        if not auth_methods:
+            libssh.ssh_disconnect(self._libssh_session)
+            raise LibsshSessionException('Failed to find any acceptable way to authenticate')
+
+        for authenticate in auth_methods:
+            if not libssh.ssh_is_connected(self._libssh_session):
+                break
             try:
-                self.authenticate_gssapi_with_mic()
+                authenticate()
             except LibsshSessionException as libssh_auth_err:
-                if not libssh.ssh_is_connected(self._libssh_session):
-                    libssh.ssh_disconnect(self._libssh_session)
-                    raise LibsshSessionException(
-                        'Session was disconnected during authentication'
-                    ) from libssh_auth_err
-                saved_exception = libssh_auth_err
+                if auth_err_cause is not None:
+                    libssh_auth_err.__cause__ = auth_err_cause
+                auth_err_cause = libssh_auth_err
             else:
                 return
 
+        if not libssh.ssh_is_connected(self._libssh_session):
+            libssh.ssh_disconnect(self._libssh_session)
+            raise LibsshSessionException(
+                'Session was disconnected during authentication',
+            ) from auth_err_cause
         libssh.ssh_disconnect(self._libssh_session)
-        if saved_exception is not None:
-            raise saved_exception
-        raise LibsshSessionException("Failed to find any acceptable way to authenticate")
+        raise auth_err_cause
 
     @property
     def is_connected(self):
