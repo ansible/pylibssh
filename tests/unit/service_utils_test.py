@@ -22,8 +22,7 @@ def test_wait_for_svc_ready_state_times_out(
     error_msg = '^Timed out waiting for a successful connection$'
     with pytest.raises(TimeoutError, match=error_msg):
         wait_for_svc_ready_state(
-            '127.0.0.1',
-            free_port_num,
+            ('127.0.0.1', free_port_num),
             tmp_path / 'missing-client-key',
             timeout_seconds=_TIMEOUT_SECONDS,
             reconnect_attempt_delay=_RECONNECT_ATTEMPT_DELAY_SECONDS,
