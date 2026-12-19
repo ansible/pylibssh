@@ -1,0 +1,3 @@
+Added a ``manylinux_2_39_riscv64`` container image build to
+:file:`.github/workflows/build-manylinux-container-images.yml` to
+pre-build ``libssh`` dependencies for Linux ``riscv64`` wheels.
