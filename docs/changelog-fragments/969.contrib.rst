@@ -1,0 +1,5 @@
+The test suite stopped timing out when another process took the port
+picked for the :program:`sshd` it spawns. It now notices
+:program:`sshd` exiting early and starts it again on a fresh port, and
+stops an :program:`sshd` that never gets ready
+-- steered by :user:`webknjaz`, typed by a robot that errs.
