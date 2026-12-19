@@ -16,6 +16,16 @@ _LOCALHOST = '127.0.0.1'
 
 
 @pytest.fixture
+def sshd_addr(sshd_daemon_addr: tuple[str, int]) -> tuple[str, int]:
+    """Run sshd as a daemon, the only mode that awaits its readiness.
+
+    :param sshd_daemon_addr: Address of sshd running as a daemon.
+    :returns: SSHD host/port address.
+    """
+    return sshd_daemon_addr
+
+
+@pytest.fixture
 def ssh_authorized_keys_path(sshd_path: pathlib.Path) -> pathlib.Path:
     """Provide an empty authorized_keys, so that the client never logs in.
 

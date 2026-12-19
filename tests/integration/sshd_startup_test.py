@@ -15,6 +15,16 @@ if _t.TYPE_CHECKING:
 
 
 @pytest.fixture
+def sshd_addr(sshd_daemon_addr: tuple[str, int]) -> tuple[str, int]:
+    """Run sshd as a daemon, the only mode in which it binds a port itself.
+
+    :param sshd_daemon_addr: Address of sshd running as a daemon.
+    :returns: SSHD host/port address.
+    """
+    return sshd_daemon_addr
+
+
+@pytest.fixture
 def busy_port_num() -> _t.Iterator[int]:
     """Occupy a port with a listening socket.
 

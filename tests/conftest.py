@@ -16,12 +16,32 @@ from _service_utils import (
     wait_for_svc_ready_state,
 )
 
+from _sshd_inetd import sshd_inetd_serving
 from pylibsshext.session import Session
 
 from pylibsshext import __libssh_version__
 
 
 _SSHD_SPAWN_ATTEMPTS = 3
+_SSHD_STATIC_CMD = (
+    '/usr/sbin/sshd',
+    '-f/dev/null',
+    '-E/dev/stderr',
+    '-oLogLevel=DEBUG3',
+    # NOTE: 'UsePAM no' is not supported on Fedora.
+    # Ref: https://bugzilla.redhat.com/show_bug.cgi?id=770756#c1
+    '-oUsePAM=yes',
+    '-oPasswordAuthentication=no',
+    '-oChallengeResponseAuthentication=no',
+    '-oGSSAPIAuthentication=no',
+    '-oStrictModes=no',
+    '-oPermitEmptyPasswords=yes',
+    '-oPermitRootLogin=yes',
+    '-oHostbasedAuthentication=no',
+    '-oIgnoreUserKnownHosts=yes',
+    '-oAcceptEnv=LANG LC_*',
+    '-oSubsystem=sftp internal-sftp',
+)
 _DIR_PRIV_RW_OWNER = 0o700
 _FILE_PRIV_RW_OWNER = 0o600
 _TESTS_DIR_PATH = pathlib.Path(__file__).parent
@@ -301,11 +321,30 @@ def _spawn_ready_sshd(
 
 
 @pytest.fixture
-def sshd_addr(
-    sshd_port_num_candidates: _t.Iterator[int],
+def sshd_base_cmd(
     ssh_authorized_keys_path: pathlib.Path,
     sshd_hostkey_path: pathlib.Path,
     sshd_path: pathlib.Path,
+) -> tuple[str, ...]:
+    """Assemble the sshd command shared by all the ways of running it.
+
+    :param ssh_authorized_keys_path: Path to the authorized keys file.
+    :param sshd_hostkey_path: Path to the sshd host key.
+    :param sshd_path: Temporary directory for sshd.
+    :returns: The sshd command, short of the mode and listening flags.
+    """
+    return (
+        *_SSHD_STATIC_CMD,
+        f'-oHostKey={sshd_hostkey_path!s}',
+        '-oPidFile={pid!s}'.format(pid=sshd_path / 'sshd.pid'),
+        f'-oAuthorizedKeysFile={ssh_authorized_keys_path!s}',
+    )
+
+
+@pytest.fixture
+def sshd_daemon_addr(
+    sshd_port_num_candidates: _t.Iterator[int],
+    sshd_base_cmd: tuple[str, ...],
     ssh_clientkey_path: pathlib.Path,
 ) -> _t.Iterator[tuple[str, int]]:
     """Spawn an instance of sshd on a free port.
@@ -316,31 +355,8 @@ def sshd_addr(
     # noqa: DAR101
     """
     hostname = '127.0.0.1'
-    sshd_cmd = (
-        '/usr/sbin/sshd',
-        '-D',
-        '-f/dev/null',
-        '-E/dev/stderr',
-        '-oLogLevel=DEBUG3',
-        f'-oHostKey={sshd_hostkey_path!s}',
-        '-oPidFile={pid!s}'.format(pid=sshd_path / 'sshd.pid'),
-        # NOTE: 'UsePAM no' is not supported on Fedora.
-        # Ref: https://bugzilla.redhat.com/show_bug.cgi?id=770756#c1
-        '-oUsePAM=yes',
-        '-oPasswordAuthentication=no',
-        '-oChallengeResponseAuthentication=no',
-        '-oGSSAPIAuthentication=no',
-        '-oStrictModes=no',
-        '-oPermitEmptyPasswords=yes',
-        '-oPermitRootLogin=yes',
-        '-oHostbasedAuthentication=no',
-        '-oIgnoreUserKnownHosts=yes',
-        f'-oAuthorizedKeysFile={ssh_authorized_keys_path!s}',
-        '-oAcceptEnv=LANG LC_*',
-        '-oSubsystem=sftp internal-sftp',
-    )
     proc, port_num = _spawn_ready_sshd(
-        sshd_cmd=sshd_cmd,
+        sshd_cmd=(*sshd_base_cmd, '-D'),
         hostname=hostname,
         port_nums=sshd_port_num_candidates,
         clientkey_path=ssh_clientkey_path,
@@ -350,3 +366,45 @@ def sshd_addr(
     finally:
         proc.terminate()
         proc.wait()
+
+
+@pytest.fixture
+def sshd_inetd_addr(
+    sshd_base_cmd: tuple[str, ...],
+) -> _t.Iterator[tuple[str, int]]:
+    """Serve sshd in inetd mode on an ephemeral port bound upfront.
+
+    :param sshd_base_cmd: The sshd command, short of the mode flag.
+    :yields: SSHD host/port address.
+    """
+    with sshd_inetd_serving(sshd_base_cmd) as inetd_addr:
+        yield inetd_addr
+
+
+@pytest.fixture(params=('daemon', 'inetd'), ids=('sshd-daemon', 'sshd-inetd'))
+def sshd_mode(request: pytest.FixtureRequest) -> str:
+    """Pick a way of running sshd.
+
+    :param request: Request holding the mode.
+    :returns: Either ``daemon`` or ``inetd``.
+    """
+    picked_mode = request.param
+    assert isinstance(picked_mode, str)
+    return picked_mode
+
+
+@pytest.fixture
+def sshd_addr(
+    request: pytest.FixtureRequest,
+    sshd_mode: str,
+) -> tuple[str, int]:
+    """Spawn an instance of sshd in the picked mode.
+
+    :param request: Request to look up the mode-specific fixture with.
+    :param sshd_mode: Either ``daemon`` or ``inetd``.
+    :returns: SSHD host/port address.
+    """
+    mode_addr: tuple[str, int] = request.getfixturevalue(
+        f'sshd_{sshd_mode}_addr',
+    )
+    return mode_addr
