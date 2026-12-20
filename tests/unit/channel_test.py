@@ -144,6 +144,43 @@ def test_exec_command_unencodable_string(
         ssh_channel_via_relay.exec_command('\ud800')
 
 
+@pytest.fixture
+def ssh_channel_unanswered(
+    sshd_replies_paused_file: pathlib.Path,
+    ssh_session_via_relay: Session,
+    ssh_channel_via_relay: Channel,
+) -> Channel:
+    """Withhold the sshd replies from an open channel, timing out quickly.
+
+    :param sshd_replies_paused_file: Sentinel file pausing the replies.
+    :param ssh_session_via_relay: An SSH session connected through the relay.
+    :param ssh_channel_via_relay: A channel open on the relayed session.
+    :returns: The channel, with any further sshd replies withheld.
+    """
+    ssh_session_via_relay.set_ssh_options(TIMEOUT_USEC_OPT, SMALL_TIMEOUT_USEC)
+    sshd_replies_paused_file.touch()
+    return ssh_channel_via_relay
+
+
+def test_exec_command_open_session_failure(
+    ssh_channel_unanswered: Channel,
+) -> None:
+    """Test that failing to open the command channel raises upfront."""
+    error_msg = r'^Failed to open_session: \[-?\d+\]$'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        ssh_channel_unanswered.exec_command('echo -n Fail')
+
+
+def test_failed_exec_command_spares_channel(
+    ssh_channel_unanswered: Channel,
+) -> None:
+    """Test that failing to open the command channel spares this one."""
+    error_msg = r'^Failed to open_session: \[-?\d+\]$'
+    with pytest.raises(LibsshChannelException, match=error_msg):
+        ssh_channel_unanswered.exec_command('echo -n Fail')
+    assert not ssh_channel_unanswered.is_eof
+
+
 def test_exec_command_request_exec_failure(
     sshd_replies_paused_on_channel_open: _t.Callable[
         [Session],
