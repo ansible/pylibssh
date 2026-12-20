@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import multiprocessing
+import re
 import select
 import socket
 import subprocess
@@ -15,6 +16,27 @@ if _t.TYPE_CHECKING:
 
 
 _ACCEPT_POLL_INTERVAL_SECONDS = 0.05
+_OPENSSH_VERSION_RE = re.compile(r'\bOpenSSH_(?P<major>\d+)\.(?P<minor>\d+)')
+
+
+def detect_openssh_version(sshd_exe: str) -> tuple[int, int]:
+    """Detect the major and minor OpenSSH version of an sshd executable.
+
+    :param sshd_exe: Path to the sshd executable.
+    :returns: The major and minor version numbers.
+    """
+    # NOTE: Older OpenSSH, e.g. 8.7, has no `-V`, but still prints its
+    # NOTE: version as the first line of the usage it emits on unknown
+    # NOTE: options.
+    version_result = subprocess.run(
+        (sshd_exe, '-V'),
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    version_match = _OPENSSH_VERSION_RE.search(version_result.stderr)
+    assert version_match is not None, version_result.stderr
+    return int(version_match['major']), int(version_match['minor'])
 
 
 def _stop_sshd_procs(sshd_procs: list[subprocess.Popen[bytes]]) -> None:

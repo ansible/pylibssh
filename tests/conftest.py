@@ -16,7 +16,7 @@ from _service_utils import (
     wait_for_svc_ready_state,
 )
 
-from _sshd_inetd import sshd_inetd_serving
+from _sshd_inetd import detect_openssh_version, sshd_inetd_serving
 from pylibsshext.session import Session
 
 from pylibsshext import __libssh_version__
@@ -26,7 +26,6 @@ _SSHD_SPAWN_ATTEMPTS = 3
 _SSHD_STATIC_CMD = (
     '/usr/sbin/sshd',
     '-f/dev/null',
-    '-E/dev/stderr',
     '-oLogLevel=DEBUG3',
     # NOTE: 'UsePAM no' is not supported on Fedora.
     # Ref: https://bugzilla.redhat.com/show_bug.cgi?id=770756#c1
@@ -331,7 +330,8 @@ def sshd_base_cmd(
     :param ssh_authorized_keys_path: Path to the authorized keys file.
     :param sshd_hostkey_path: Path to the sshd host key.
     :param sshd_path: Temporary directory for sshd.
-    :returns: The sshd command, short of the mode and listening flags.
+    :returns: The sshd command, short of the mode, logging and listening
+        flags.
     """
     return (
         *_SSHD_STATIC_CMD,
@@ -356,7 +356,7 @@ def sshd_daemon_addr(
     """
     hostname = '127.0.0.1'
     proc, port_num = _spawn_ready_sshd(
-        sshd_cmd=(*sshd_base_cmd, '-D'),
+        sshd_cmd=(*sshd_base_cmd, '-D', '-E/dev/stderr'),
         hostname=hostname,
         port_nums=sshd_port_num_candidates,
         clientkey_path=ssh_clientkey_path,
@@ -368,16 +368,38 @@ def sshd_daemon_addr(
         proc.wait()
 
 
+@pytest.fixture(scope='session')
+def sshd_inetd_log_args() -> tuple[str, ...]:
+    """Pick the sshd logging arguments that are safe in inetd mode.
+
+    :returns: Arguments sending the logs to stderr, or none at all.
+    """
+    # NOTE: In inetd mode, `-E` makes OpenSSH < 10.0 lose track of its
+    # NOTE: log file descriptor, which then gets reused for the client
+    # NOTE: socket, sending the debug logs to the client. And `-e` can't
+    # NOTE: stand in for it, because the session processes would then
+    # NOTE: log into the stderr of the commands they run. So such sshd
+    # NOTE: logs to syslog instead.
+    # Ref: https://github.com/openssh/openssh-portable/commit/d47ef958b8
+    if detect_openssh_version(_SSHD_STATIC_CMD[0]) < (10, 0):
+        return ()
+    return ('-E/dev/stderr',)
+
+
 @pytest.fixture
 def sshd_inetd_addr(
     sshd_base_cmd: tuple[str, ...],
+    sshd_inetd_log_args: tuple[str, ...],
 ) -> _t.Iterator[tuple[str, int]]:
     """Serve sshd in inetd mode on an ephemeral port bound upfront.
 
     :param sshd_base_cmd: The sshd command, short of the mode flag.
+    :param sshd_inetd_log_args: The sshd logging arguments safe to use.
     :yields: SSHD host/port address.
     """
-    with sshd_inetd_serving(sshd_base_cmd) as inetd_addr:
+    with sshd_inetd_serving(
+        (*sshd_base_cmd, *sshd_inetd_log_args),
+    ) as inetd_addr:
         yield inetd_addr
 
 
