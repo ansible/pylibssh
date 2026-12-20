@@ -1,0 +1,4 @@
+The test suite started running each :program:`sshd`-backed test
+against :program:`sshd` in inetd mode as well, served on a port bound
+upfront, to compare it with the daemon mode that has to guess a free
+port -- steered by :user:`webknjaz`, typed by a robot that errs.
