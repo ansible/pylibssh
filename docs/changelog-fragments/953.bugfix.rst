@@ -1,0 +1,1 @@
+Made ``Session.connect()`` raise :exc:`~pylibsshext.errors.LibsshSessionException` instead of hanging when the server disconnects during authentication -- by :user:`kaushikub`.
