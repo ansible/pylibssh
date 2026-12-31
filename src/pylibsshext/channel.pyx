@@ -58,6 +58,39 @@ cdef class ChannelCallback:
         else:
             self.callback.userdata = <void *>self._userdata
 
+cdef class _ExecChannel:
+    """A fresh channel for running a single command, cleaned up on exit."""
+
+    cdef Channel _parent
+    cdef libssh.ssh_channel _libssh_channel
+    cdef bint _is_open
+    cdef ChannelCallback _callback
+
+    def __cinit__(self, Channel parent):
+        self._parent = parent
+        self._libssh_channel = NULL
+        self._is_open = False
+        self._callback = ChannelCallback()
+
+    def __enter__(self):
+        self._libssh_channel = libssh.ssh_channel_new(self._parent._libssh_session)
+        if self._libssh_channel is NULL:
+            raise MemoryError
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self._callback.set_user_data(None)
+
+        # NOTE: A channel that failed to open has nothing to close remotely.
+        if self._is_open:
+            libssh.ssh_channel_close(self._libssh_channel)
+        libssh.ssh_channel_free(self._libssh_channel)
+        self._libssh_channel = NULL
+
+    cdef _open_session(self):
+        self._parent._open_session_with_retries(self._libssh_channel)
+        self._is_open = True
+
 cdef class Channel:
     def __cinit__(self, session):
         self._session = session
@@ -67,7 +100,12 @@ cdef class Channel:
         if self._libssh_channel is NULL:
             raise MemoryError
 
-        self._open_session_with_retries(self._libssh_channel)
+        try:
+            self._open_session_with_retries(self._libssh_channel)
+        except LibsshChannelException:
+            libssh.ssh_channel_free(self._libssh_channel)
+            self._libssh_channel = NULL
+            raise
 
     def __dealloc__(self):
         if self._libssh_channel is not NULL:
@@ -213,26 +251,22 @@ cdef class Channel:
                 continue
             # either SSH_ERROR, or SSH_AGAIN with final attempt
             if rc != libssh.SSH_OK:
-                self._libssh_channel = NULL
-                libssh.ssh_channel_free(channel)
                 raise LibsshChannelException(f"Failed to open_session: [{rc}]")
 
     def exec_command(self, command: str) -> CompletedProcess[bytes]:
         cdef bytes command_bytes = command.encode("utf-8")
+        cdef _ExecChannel exec_channel
+        cdef libssh.ssh_channel channel
 
         # request_exec requires a fresh channel each run, so do not use the existing channel
-        cdef libssh.ssh_channel channel = libssh.ssh_channel_new(self._libssh_session)
-        if channel is NULL:
-            raise MemoryError
-
-        try:
-            self._open_session_with_retries(channel)
+        with _ExecChannel(self) as exec_channel:
+            exec_channel._open_session()
+            channel = exec_channel._libssh_channel
 
             result = CompletedProcess(args=command, returncode=-1, stdout=b'', stderr=b'')
 
-            cb = ChannelCallback()
-            cb.set_user_data(result)
-            self._set_channel_callbacks(channel, cb)
+            exec_channel._callback.set_user_data(result)
+            self._set_channel_callbacks(channel, exec_channel._callback)
 
             rc = libssh.ssh_channel_request_exec(channel, command_bytes)
             if rc != libssh.SSH_OK:
@@ -244,13 +278,6 @@ cdef class Channel:
 
             libssh.ssh_channel_send_eof(channel)
             result.returncode = libssh.ssh_channel_get_exit_status(channel)
-        finally:
-            cb.set_user_data(None)
-
-            if channel is not NULL:
-                libssh.ssh_channel_close(channel)
-                libssh.ssh_channel_free(channel)
-                channel = NULL
 
         return result
 

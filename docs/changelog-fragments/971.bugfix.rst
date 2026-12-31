@@ -1,0 +1,5 @@
+``Channel.exec_command()`` stopped raising :exc:`UnboundLocalError` in
+place of ``LibsshChannelException`` when it failed to open the channel
+for the command, and stopped leaving the channel it was called on
+unusable after that
+-- steered by :user:`webknjaz`, typed by a robot that errs.
